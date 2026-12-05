@@ -1,0 +1,10 @@
+
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "whatsapp-greeting-agent-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "vars": {
+    "ENVIRONMENT": "development"
+  }
+}

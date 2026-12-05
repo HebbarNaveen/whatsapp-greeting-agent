@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="GreetingAgent.API/GreetingAgent.API.csproj" />
+  <Project Path="GreetingAgent.Application/GreetingAgent.Application.csproj" />
+  <Project Path="GreetingAgent.Domain/GreetingAgent.Domain.csproj" />
+  <Project Path="GreetingAgent.Infrastructure/GreetingAgent.Infrastructure.csproj" />
+</Solution>
