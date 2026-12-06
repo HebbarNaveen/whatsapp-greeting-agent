@@ -1,0 +1,241 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import {
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent,
+  DialogTitle, FormControlLabel, Paper, Stack, Table, TableBody, TableCell,
+  TableContainer, TableHead, TableRow, TextField, Typography,
+} from '@mui/material';
+
+import { scheduleService } from '../services/scheduleService';
+import type {
+  RunSummary, ScheduledMessage, SchedulePlanDetail,
+} from '../models/schedules';
+
+interface Props {
+  planId: string | null;
+  onClose: () => void;
+  onChanged: () => void;
+}
+
+export default function PlanDetail({ planId, onClose, onChanged }: Props) {
+  const [plan, setPlan] = useState<SchedulePlanDetail | null>(null);
+  const [messages, setMessages] = useState<ScheduledMessage[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [sampleName, setSampleName] = useState('Asha');
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const fail = (err: unknown, fallback: string) =>
+    setError(err instanceof Error ? err.message : fallback);
+
+  const load = useCallback(async () => {
+    if (!planId) return;
+    try {
+      const [p, m] = await Promise.all([
+        scheduleService.get(planId), scheduleService.messages(planId),
+      ]);
+      setPlan(p);
+      setMessages(m.messages);
+    } catch (err) {
+      fail(err, 'Unable to load plan.');
+    }
+  }, [planId]);
+
+  useEffect(() => {
+    setPlan(null); setMessages([]); setError(null); setNotice(null);
+    setAudioUrl(null); setConsent(false);
+    void load();
+  }, [load]);
+
+  useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
+
+  const play = (blob: Blob) => setAudioUrl(prev => {
+    if (prev) URL.revokeObjectURL(prev);
+    return URL.createObjectURL(blob);
+  });
+
+  const run = async (key: string, action: () => Promise<void>) => {
+    setBusy(key); setError(null); setNotice(null);
+    try { await action(); } catch (err) { fail(err, 'Request failed.'); }
+    finally { setBusy(null); }
+  };
+
+  const handleUpload = (file: File) => run('upload', async () => {
+    await scheduleService.uploadVoiceSample(planId!, file);
+    setNotice('Voice sample saved. Note: it is stored only and is not used for audio generation yet.');
+    await load(); onChanged();
+  });
+
+  const describe = (s: RunSummary) =>
+    `${s.queued} queued, ${s.generated} audio generated, ${s.skipped} skipped, ` +
+    `${s.failed} failed${s.skippedNoConsent ? `, ${s.skippedNoConsent} skipped (no opt-in)` : ''}.`;
+
+  return (
+    <Dialog open={planId !== null} onClose={onClose} fullWidth maxWidth="md">
+      <DialogTitle>{plan?.name ?? 'Schedule plan'}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={3} sx={{ mt: 1 }}>
+          {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
+          {notice && <Alert severity="success" onClose={() => setNotice(null)}>{notice}</Alert>}
+
+          {plan && (
+            <Box>
+              <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
+                <Chip size="small" label={plan.planType === 'BIRTHDAY' ? 'Birthday' : plan.planType === 'ANNIVERSARY' ? 'Anniversary' : `Broadcast ${plan.broadcastDate}`} />
+                <Chip size="small" label={`${plan.sendTime} ${plan.timezone}`} />
+                <Chip size="small" label={`Voice: ${plan.stockVoice}`} />
+              </Stack>
+              <Typography variant="body2" sx={{ fontStyle: 'italic' }}>“{plan.messageText}”</Typography>
+              <Typography variant="caption" color="text.secondary">
+                To: {plan.targets.map(t => t.label).join(', ') || 'nobody yet'}
+              </Typography>
+            </Box>
+          )}
+
+          {/* Voice */}
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>Voice</Typography>
+            <Alert severity="warning" sx={{ my: 1 }}>
+              <b>Custom voice is not supported yet.</b> All messages are spoken in the
+              selected <b>stock English voice</b> (“{plan?.stockVoice ?? 'luna'}”). A sample you
+              upload is only stored with this plan, and it does <b>not</b> change how
+              messages sound. Voice cloning needs a separate provider and is planned for later.
+            </Alert>
+
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: 'center' }}>
+              <TextField size="small" label="Preview with name" value={sampleName}
+                onChange={e => setSampleName(e.target.value)} />
+              <Button variant="outlined" disabled={busy !== null || !plan}
+                onClick={() => void run('preview', async () => {
+                  play(await scheduleService.preview(planId!, sampleName));
+                })}>
+                {busy === 'preview' ? 'Generating…' : 'Preview voice'}
+              </Button>
+            </Stack>
+
+            <Box sx={{ mt: 2 }}>
+              {plan?.voiceSample ? (
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Chip label={`Sample (stored, not used): ${plan.voiceSample.fileName ?? 'uploaded'}`} />
+                  <Button size="small" onClick={() => void run('sample', async () =>
+                    play(await scheduleService.voiceSample(planId!)))}>
+                    Play sample
+                  </Button>
+                  <Button size="small" color="error" onClick={() => void run('delete-sample', async () => {
+                    await scheduleService.deleteVoiceSample(planId!);
+                    await load(); onChanged();
+                  })}>
+                    Remove
+                  </Button>
+                </Stack>
+              ) : (
+                <Stack spacing={1}>
+                  <FormControlLabel
+                    control={<Checkbox checked={consent} onChange={e => setConsent(e.target.checked)} />}
+                    label="I have the right to use this voice and the speaker has consented." />
+                  <Box>
+                    <Button variant="outlined" disabled={!consent || busy !== null}
+                      onClick={() => fileInput.current?.click()}>
+                      Store a voice sample (not used yet) — MP3/WAV/OGG/M4A, max 1 MB
+                    </Button>
+                    <input ref={fileInput} hidden type="file" accept="audio/*"
+                      onChange={e => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) void handleUpload(file);
+                      }} />
+                  </Box>
+                </Stack>
+              )}
+            </Box>
+
+            {audioUrl && <Box component="audio" controls autoPlay src={audioUrl} sx={{ mt: 2, width: '100%' }} />}
+          </Paper>
+
+          {/* Generated messages */}
+          <Box>
+            <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>Generated messages</Typography>
+              <Stack direction="row" spacing={1}>
+                <Button size="small" onClick={() => void load()}>Refresh</Button>
+                <Button size="small" variant="outlined"
+                  disabled={busy !== null || plan?.status !== 'Active'}
+                  onClick={() => void run('run', async () => {
+                    setNotice(describe(await scheduleService.runNow(planId!)));
+                    await load();
+                  })}>
+                  {busy === 'run' ? 'Running…' : 'Run now'}
+                </Button>
+              </Stack>
+            </Stack>
+            <Typography variant="caption" color="text.secondary">
+              Audio is generated automatically when a message is due. Sending to
+              WhatsApp is not connected yet, so messages stop at “Audio ready”.
+              “Run now” processes today’s due messages immediately (plan must be Active).
+            </Typography>
+
+            <TableContainer component={Paper} variant="outlined" sx={{ mt: 1 }}>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Recipient</TableCell>
+                    <TableCell>Date</TableCell>
+                    <TableCell>Status</TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {messages.length === 0 && (
+                    <TableRow><TableCell colSpan={4} align="center">Nothing generated yet.</TableCell></TableRow>
+                  )}
+                  {messages.map(m => (
+                    <TableRow key={m.id}>
+                      <TableCell>
+                        {m.recipient}
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                          {m.text}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>{m.forDate}</TableCell>
+                      <TableCell>
+                        <Chip size="small" label={m.status === 'AudioReady' ? 'Audio ready' : m.status}
+                          color={m.status === 'AudioReady' ? 'success' : m.status === 'Failed' ? 'error' : 'default'} />
+                        {m.error && (
+                          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                            {m.error}
+                          </Typography>
+                        )}
+                      </TableCell>
+                      <TableCell align="right">
+                        <Button size="small" disabled={busy !== null || m.status === 'Generating'}
+                          onClick={() => void run(`rerun-${m.id}`, async () => {
+                            const r = await scheduleService.rerunMessage(planId!, m.id);
+                            setNotice(r.status === 'AudioReady'
+                              ? `Audio regenerated for ${m.recipient}.`
+                              : `Rerun for ${m.recipient}: ${r.status}${r.error ? ` (${r.error})` : ''}.`);
+                            await load();
+                          })}>
+                          {busy === `rerun-${m.id}` ? 'Rerunning…' : 'Rerun'}
+                        </Button>
+                        {m.hasAudio && (
+                          <Button size="small" onClick={() => void run('audio', async () =>
+                            play(await scheduleService.messageAudio(planId!, m.id)))}>
+                            Play
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Box>
+        </Stack>
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}

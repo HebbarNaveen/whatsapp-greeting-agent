@@ -1,10 +1,30 @@
-
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "whatsapp-greeting-agent-api",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-12-05",
-  "vars": {
-    "ENVIRONMENT": "development"
-  }
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "whatsapp-greeting-agent-api",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-05",
+	"vars": {
+		"ENVIRONMENT": "development",
+		"JWT_ISSUER": "whatsapp-greeting-agent",
+		"JWT_AUDIENCE": "whatsapp-greeting-agent-api"
+	},
+	"d1_databases": [
+		{
+			"binding": "whatsapp_greeting_agent_db",
+			"database_name": "whatsapp-greeting-agent-db",
+			"database_id": "3c645848-8cc1-421e-8f0e-48c9b58f03e1",
+			"remote": true
+		}
+	],
+	"assets": {
+		"directory": "../../frontend/greeting-agent-web/dist",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/api/*"]
+	},
+	"ai": {
+		"binding": "AI"
+	},
+	"triggers": {
+		"crons": ["*/15 * * * *"]
+	}
 }

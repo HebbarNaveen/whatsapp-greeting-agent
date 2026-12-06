@@ -31,3 +31,18 @@ npm-debug.log*
 # OS
 .DS_Store
 Thumbs.db
+
+# JWT signing keys
+jwt-private.pem
+jwt-public.pem
+jwt-private-base64.txt
+
+# Temporary key generator
+JwtKeyGenerator/
+
+# Authentication secrets
+.dev.vars
+.dev.vars.*
+jwt-private.pem
+jwt-private-base64.txt
+JwtKeyGenerator/s

@@ -1,0 +1,344 @@
+import type { CurrentUser } from '../auth/me';
+import { audit, json, noContent, pagination, readJson } from '../lib/http';
+import { mapHeaders, parseCsv, validateRecipient, type RecipientInput } from './csv';
+
+interface Env {
+  whatsapp_greeting_agent_db: D1Database;
+}
+
+const MAX_CSV_BYTES = 1_000_000;
+const MAX_ROWS = 2000;
+const BATCH = 40;
+
+interface RecipientRow {
+  Id: string; Name: string; Email: string | null; MobileE164: string;
+  DateOfBirth: string | null; PreferredLanguage: string;
+  OptInConfirmedAtUtc: string | null; OptedOutAtUtc: string | null;
+  CreatedAtUtc: string; Gender: string | null; Place: string | null;
+  AnniversaryDate: string | null;
+}
+
+/** Whole years between a YYYY-MM-DD date of birth and today (UTC). */
+export function ageFrom(dob: string | null): number | null {
+  if (!dob) return null;
+  const [y, m, d] = dob.split('-').map(Number);
+  const now = new Date();
+  let age = now.getUTCFullYear() - y;
+  if (now.getUTCMonth() + 1 < m || (now.getUTCMonth() + 1 === m && now.getUTCDate() < d)) age--;
+  return age >= 0 ? age : null;
+}
+
+function toDto(r: RecipientRow) {
+  return {
+    id: r.Id,
+    name: r.Name,
+    email: r.Email,
+    mobile: r.MobileE164,
+    dateOfBirth: r.DateOfBirth,
+    age: ageFrom(r.DateOfBirth),
+    gender: r.Gender,
+    place: r.Place,
+    anniversaryDate: r.AnniversaryDate,
+    preferredLanguage: r.PreferredLanguage,
+    optedIn: r.OptInConfirmedAtUtc !== null && r.OptedOutAtUtc === null,
+    optedOut: r.OptedOutAtUtc !== null,
+    createdAtUtc: r.CreatedAtUtc,
+  };
+}
+
+export async function handleListRecipients(
+  request: Request, env: Env, owner: CurrentUser
+): Promise<Response> {
+  const url = new URL(request.url);
+  const { page, pageSize, offset } = pagination(url);
+  const q = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100);
+  const groupId = url.searchParams.get('groupId');
+
+  const where = ['r.OwnerUserId = ?'];
+  const params: unknown[] = [owner.id];
+
+  if (q) {
+    where.push(
+      `(LOWER(r.Name) LIKE ? ESCAPE '\\' OR r.MobileE164 LIKE ? ESCAPE '\\'
+        OR LOWER(COALESCE(r.Place, '')) LIKE ? ESCAPE '\\')`
+    );
+    const like = `%${q.replace(/[\\%_]/g, m => '\\' + m)}%`;
+    params.push(like, like, like);
+  }
+  if (groupId) {
+    where.push(
+      `r.Id IN (SELECT m.RecipientId FROM RecipientGroupMembers m
+                INNER JOIN RecipientGroups g ON g.Id = m.GroupId
+                WHERE m.GroupId = ? AND g.OwnerUserId = ?)`
+    );
+    params.push(groupId, owner.id);
+  }
+
+  const result = await env.whatsapp_greeting_agent_db
+    .prepare(
+      `SELECT r.* FROM Recipients r WHERE ${where.join(' AND ')}
+       ORDER BY r.Name COLLATE NOCASE, r.Id LIMIT ? OFFSET ?`
+    )
+    .bind(...params, pageSize + 1, offset)
+    .all<RecipientRow>();
+
+  return json({
+    recipients: result.results.slice(0, pageSize).map(toDto),
+    pagination: { page, pageSize, hasMore: result.results.length > pageSize },
+  });
+}
+
+export async function handleCreateRecipient(
+  request: Request, env: Env, owner: CurrentUser
+): Promise<Response> {
+  const body = await readJson<{
+    name?: string; email?: string; mobile?: string; dob?: string;
+    language?: string; gender?: string; place?: string; anniversary?: string;
+    consentConfirmed?: boolean;
+  }>(request);
+
+  if (!body) return json({ message: 'Invalid request body.' }, 400);
+
+  const { value, error } = validateRecipient(body);
+  if (!value) return json({ message: error }, 400);
+
+  const db = env.whatsapp_greeting_agent_db;
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO Recipients (Id, OwnerUserId, Name, Email, MobileE164,
+             DateOfBirth, PreferredLanguage, OptInConfirmedAtUtc,
+             Gender, Place, AnniversaryDate, CreatedAtUtc, UpdatedAtUtc)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(id, owner.id, value.name, value.email, value.mobileE164,
+          value.dateOfBirth, value.preferredLanguage,
+          body.consentConfirmed === true ? now : null,
+          value.gender, value.place, value.anniversaryDate, now, now),
+      audit(db, request, owner.id, 'RECIPIENT_CREATED', 'Recipient', id),
+    ]);
+  } catch {
+    return json({ message: 'A recipient with this mobile number already exists.' }, 409);
+  }
+
+  return json({ id }, 201);
+}
+
+export async function handleUpdateRecipient(
+  request: Request, env: Env, owner: CurrentUser, id: string
+): Promise<Response> {
+  const body = await readJson<{
+    name?: string; email?: string; mobile?: string; dob?: string;
+    language?: string; gender?: string; place?: string; anniversary?: string;
+    consentConfirmed?: boolean;
+  }>(request);
+
+  if (!body) return json({ message: 'Invalid request body.' }, 400);
+
+  const { value, error } = validateRecipient(body);
+  if (!value) return json({ message: error }, 400);
+
+  const db = env.whatsapp_greeting_agent_db;
+  const now = new Date().toISOString();
+
+  try {
+    const res = await db
+      .prepare(
+        `UPDATE Recipients SET Name = ?, Email = ?, MobileE164 = ?, DateOfBirth = ?,
+           PreferredLanguage = ?, Gender = ?, Place = ?, AnniversaryDate = ?,
+           OptInConfirmedAtUtc = CASE WHEN ? = 1
+             THEN COALESCE(OptInConfirmedAtUtc, ?) ELSE OptInConfirmedAtUtc END,
+           UpdatedAtUtc = ?
+         WHERE Id = ? AND OwnerUserId = ?`
+      )
+      .bind(value.name, value.email, value.mobileE164, value.dateOfBirth,
+        value.preferredLanguage, value.gender, value.place, value.anniversaryDate,
+        body.consentConfirmed === true ? 1 : 0, now, now, id, owner.id)
+      .run();
+
+    if (res.meta.changes === 0) return json({ message: 'Recipient not found.' }, 404);
+  } catch {
+    return json({ message: 'Another recipient already has this mobile number.' }, 409);
+  }
+
+  await audit(db, request, owner.id, 'RECIPIENT_UPDATED', 'Recipient', id).run();
+  return noContent();
+}
+
+export async function handleDeleteRecipient(
+  request: Request, env: Env, owner: CurrentUser, id: string
+): Promise<Response> {
+  const db = env.whatsapp_greeting_agent_db;
+  const res = await db
+    .prepare('DELETE FROM Recipients WHERE Id = ? AND OwnerUserId = ?')
+    .bind(id, owner.id)
+    .run();
+
+  if (res.meta.changes === 0) return json({ message: 'Recipient not found.' }, 404);
+
+  await audit(db, request, owner.id, 'RECIPIENT_DELETED', 'Recipient', id).run();
+  return noContent();
+}
+
+export async function handleImportRecipients(
+  request: Request, env: Env, owner: CurrentUser
+): Promise<Response> {
+  const body = await readJson<{
+    csv?: unknown; consentConfirmed?: unknown; groupId?: unknown;
+  }>(request);
+
+  if (!body || typeof body.csv !== 'string') {
+    return json({ message: 'csv (text) is required.' }, 400);
+  }
+  if (body.consentConfirmed !== true) {
+    return json(
+      { message: 'You must confirm that these recipients have opted in to WhatsApp messages.' },
+      400
+    );
+  }
+  if (new TextEncoder().encode(body.csv).length > MAX_CSV_BYTES) {
+    return json({ message: 'CSV is too large (max 1 MB).' }, 413);
+  }
+
+  const db = env.whatsapp_greeting_agent_db;
+
+  let groupId: string | null = null;
+  if (typeof body.groupId === 'string' && body.groupId) {
+    const group = await db
+      .prepare('SELECT Id FROM RecipientGroups WHERE Id = ? AND OwnerUserId = ?')
+      .bind(body.groupId, owner.id)
+      .first();
+    if (!group) return json({ message: 'Group not found.' }, 404);
+    groupId = body.groupId;
+  }
+
+  const rows = parseCsv(body.csv);
+  const columns = rows.length > 0 ? mapHeaders(rows[0]) : null;
+
+  if (!columns) {
+    return json(
+      { message: 'CSV needs a header row with at least name and mobile columns.' },
+      400
+    );
+  }
+  if (rows.length - 1 > MAX_ROWS) {
+    return json({ message: `Too many rows (max ${MAX_ROWS}).` }, 400);
+  }
+
+  const hasLanguage = 'language' in columns;
+
+  const cell = (row: string[], key: string) =>
+    key in columns ? row[columns[key]] ?? '' : '';
+
+  const valid: { line: number; value: RecipientInput }[] = [];
+  const errors: { row: number; message: string }[] = [];
+  const seen = new Set<string>();
+
+  rows.slice(1).forEach((row, i) => {
+    const line = i + 2;
+    const { value, error } = validateRecipient({
+      name: cell(row, 'name'), email: cell(row, 'email'),
+      mobile: cell(row, 'mobile'), dob: cell(row, 'dob'),
+      language: cell(row, 'language'), gender: cell(row, 'gender'),
+      place: cell(row, 'place'), anniversary: cell(row, 'anniversary'),
+    });
+
+    if (!value) errors.push({ row: line, message: error! });
+    else if (seen.has(value.mobileE164)) {
+      errors.push({ row: line, message: 'Duplicate mobile number in file.' });
+    } else {
+      seen.add(value.mobileE164);
+      valid.push({ line, value });
+    }
+  });
+
+  // Find which numbers already exist so we can report created vs updated.
+  const existing = new Map<string, string>();
+  const mobiles = valid.map(v => v.value.mobileE164);
+  for (let i = 0; i < mobiles.length; i += 50) {
+    const chunk = mobiles.slice(i, i + 50);
+    const res = await db
+      .prepare(
+        `SELECT Id, MobileE164 FROM Recipients WHERE OwnerUserId = ?
+         AND MobileE164 IN (${chunk.map(() => '?').join(',')})`
+      )
+      .bind(owner.id, ...chunk)
+      .all<{ Id: string; MobileE164: string }>();
+    res.results.forEach(r => existing.set(r.MobileE164, r.Id));
+  }
+
+  const now = new Date().toISOString();
+  let created = 0;
+  let updated = 0;
+
+  for (let i = 0; i < valid.length; i += BATCH) {
+    const statements: D1PreparedStatement[] = [];
+
+    for (const { value } of valid.slice(i, i + BATCH)) {
+      const existingId = existing.get(value.mobileE164);
+      const id = existingId ?? crypto.randomUUID();
+
+      if (existingId) {
+        updated++;
+        statements.push(
+          db
+            .prepare(
+              `UPDATE Recipients SET Name = ?,
+                 Email = COALESCE(?, Email),
+                 DateOfBirth = COALESCE(?, DateOfBirth),
+                 PreferredLanguage = COALESCE(?, PreferredLanguage),
+                 Gender = COALESCE(?, Gender),
+                 Place = COALESCE(?, Place),
+                 AnniversaryDate = COALESCE(?, AnniversaryDate),
+                 OptInConfirmedAtUtc = COALESCE(OptInConfirmedAtUtc, ?),
+                 UpdatedAtUtc = ?
+               WHERE Id = ? AND OwnerUserId = ?`
+            )
+            .bind(value.name, value.email, value.dateOfBirth,
+              hasLanguage ? value.preferredLanguage : null,
+              value.gender, value.place, value.anniversaryDate,
+              now, now, id, owner.id)
+        );
+      } else {
+        created++;
+        statements.push(
+          db
+            .prepare(
+              `INSERT INTO Recipients (Id, OwnerUserId, Name, Email, MobileE164,
+                 DateOfBirth, PreferredLanguage, OptInConfirmedAtUtc,
+                 Gender, Place, AnniversaryDate, CreatedAtUtc, UpdatedAtUtc)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(id, owner.id, value.name, value.email, value.mobileE164,
+              value.dateOfBirth, value.preferredLanguage, now,
+              value.gender, value.place, value.anniversaryDate, now, now)
+        );
+      }
+
+      if (groupId) {
+        statements.push(
+          db
+            .prepare(
+              `INSERT OR IGNORE INTO RecipientGroupMembers
+                 (GroupId, RecipientId, AddedAtUtc) VALUES (?, ?, ?)`
+            )
+            .bind(groupId, id, now)
+        );
+      }
+    }
+
+    await db.batch(statements);
+  }
+
+  await audit(db, request, owner.id, 'RECIPIENTS_IMPORTED', 'Recipient',
+    owner.id, { created, updated, rejected: errors.length, groupId }).run();
+
+  return json({
+    created, updated, rejected: errors.length,
+    errors: errors.slice(0, 100),
+  });
+}
