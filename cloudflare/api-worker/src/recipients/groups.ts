@@ -95,12 +95,19 @@ export async function handleDeleteGroup(
   request: Request, env: Env, owner: ProjectUser, groupId: string
 ): Promise<Response> {
   const db = env.whatsapp_greeting_agent_db;
-  const res = await db
-    .prepare('DELETE FROM RecipientGroups WHERE Id = ? AND ProjectId = ?')
-    .bind(groupId, owner.projectId)
-    .run();
+  if (!(await groupExists(db, owner.projectId, groupId))) {
+    return json({ message: 'Group not found.' }, 404);
+  }
 
-  if (res.meta.changes === 0) return json({ message: 'Group not found.' }, 404);
+  // Remove every reference to the group: plan targets (no FK, polymorphic),
+  // memberships, then the group itself.
+  await db.batch([
+    db.prepare("DELETE FROM SchedulePlanTargets WHERE TargetType = 'GROUP' AND TargetId = ?")
+      .bind(groupId),
+    db.prepare('DELETE FROM RecipientGroupMembers WHERE GroupId = ?').bind(groupId),
+    db.prepare('DELETE FROM RecipientGroups WHERE Id = ? AND ProjectId = ?')
+      .bind(groupId, owner.projectId),
+  ]);
 
   await audit(db, request, owner.id, 'GROUP_DELETED', 'RecipientGroup', groupId).run();
   return noContent();

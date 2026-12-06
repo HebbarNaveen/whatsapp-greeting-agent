@@ -132,7 +132,7 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
   };
 
   const handleDeleteGroup = async (group: RecipientGroup) => {
-    if (!window.confirm(`Delete group "${group.name}"? Recipients are kept.`)) return;
+    if (!window.confirm(`Delete group "${group.name}"? Recipients are kept, but the group is removed from its members and from any schedule plans targeting it.`)) return;
     try {
       await recipientService.deleteGroup(group.id);
       if (groupId === group.id) setGroupId(null);
