@@ -233,8 +233,11 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
         </Box>
         {!readOnly && (
           <Stack direction="row" spacing={1}>
+            <Button component="a" href="/recipients-template.xlsx" download>
+              Excel template (dropdowns)
+            </Button>
             <Button component="a" href="/recipients-template.csv" download>
-              Download CSV template
+              CSV template
             </Button>
             <Button variant="outlined" onClick={openAdd}>Add recipient</Button>
             <Button variant="contained" onClick={() => setImportOpen(true)}>Import CSV</Button>
@@ -389,14 +392,19 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
               Header row required. Columns: <b>name</b>, <b>mobile</b> (with country
               code, e.g. +919876543210), email, dob (YYYY-MM-DD or DD/MM/YYYY),
               language (English or an Indian language, as <b>Hindi : hi</b> or just <b>hi</b>; blank = English), gender (male/female/other), place,
-              anniversary (same date formats). Age is calculated from dob. Existing mobiles are updated. In Excel,
-              format the mobile column as Text so the leading + is kept.
+              anniversary (same date formats). Age is calculated from dob. Existing mobiles are updated.
             </Typography>
+            <Alert severity="info">
+              Easiest way: download the <b>Excel template</b> (language and gender dropdowns,
+              mobile column already formatted as Text), fill in the Recipients sheet, then
+              <b> File → Save As → CSV UTF-8</b> and upload that file here.
+            </Alert>
             <Stack direction="row" spacing={1}>
               <Button variant="outlined" component="label">
                 Choose file
                 <input hidden type="file" accept=".csv,text/csv" onChange={e => void handleFile(e)} />
               </Button>
+              <Button component="a" href="/recipients-template.xlsx" download>Excel template</Button>
               <Button component="a" href="/recipients-example.csv" download>Download example</Button>
               <Typography variant="body2" sx={{ alignSelf: 'center' }}>{csvName}</Typography>
             </Stack>

@@ -973,3 +973,7 @@ Everything is organised into **projects**, each fully isolated from the others.
 - **Migration `0008_projects.sql`** moved the pre-existing data into a "Default" project and converted former global Admins/Users into members of it (Admin -> ADMIN, User -> USER). There is no project delete (only deactivate) to avoid accidental data loss.
 - **UI:** a project switcher in the top bar; Super Admins also get Projects, Users and Global WhatsApp tabs.
 - **Not covered by tests in the repo:** the end-to-end role/isolation checks were run ad hoc against the live Worker and are not committed.
+
+### 7.7h Excel upload template
+
+`frontend/greeting-agent-web/public/recipients-template.xlsx` has a **Recipients** sheet (header row only, text-formatted columns, dropdowns for language and gender, validation for mobile/dates/email), a **Read me** sheet with steps and a sample row, and a **Languages** sheet feeding the dropdown. Users fill in the Recipients sheet and save it as *CSV UTF-8*; the importer is unchanged. The language list is generated from `cloudflare/api-worker/src/lib/languages.ts` - if that list changes, regenerate the workbook. The example row deliberately lives on the Read me sheet, since every row on Recipients is imported.
