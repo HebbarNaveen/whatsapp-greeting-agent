@@ -152,7 +152,7 @@ troubleshooting.
 
 -   Worker: `whatsapp-greeting-agent-api`
 -   Worker URL:
-    `https://whatsapp-greeting-agent.navi-hebbar.workers.dev`
+    `https://whatsapp-greeting-agent.naveenhebbar.com`
 -   D1 database: `whatsapp-greeting-agent-db`
 -   D1 binding: `whatsapp_greeting_agent_db`
 -   D1 ID: `3c645848-8cc1-421e-8f0e-48c9b58f03e1`
@@ -953,4 +953,4 @@ cd frontend/greeting-agent-web && npm run build
 cd ../../cloudflare/api-worker && npx wrangler deploy
 ```
 
-Live URL: https://whatsapp-greeting-agent.navi-hebbar.workers.dev. Secrets `JWT_PRIVATE_KEY_BASE64` and `JWT_PUBLIC_KEY_BASE64` are set with `wrangler secret put`. The deployed Worker uses the same D1 database as local dev, and its 15-minute cron trigger is now live.
+Live URL: https://whatsapp-greeting-agent.naveenhebbar.com. Secrets `JWT_PRIVATE_KEY_BASE64` and `JWT_PUBLIC_KEY_BASE64` are set with `wrangler secret put`. The deployed Worker uses the same D1 database as local dev, and its 15-minute cron trigger is now live.
