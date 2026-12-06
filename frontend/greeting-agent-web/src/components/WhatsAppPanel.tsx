@@ -147,8 +147,12 @@ export default function WhatsAppPanel({ projectName }: { projectName: string }) 
       )}
 
       <Alert severity="info">
-        Connections are saved and verified with WhatsApp here. Sending messages to
-        WhatsApp is not switched on yet — generated audio stops at “Audio ready”.
+        Connections are saved and verified here. To send, give a schedule plan the name of an
+        <b> approved WhatsApp template</b> and choose what fills each variable ({'{{1}}'}, {'{{2}}'}, …):
+        first name, audio link, place, age and more. Example body:
+        “Hello {'{{1}}'}, we have a personal voice greeting for you. Listen here: {'{{2}}'} Warm wishes
+        from our team.” (Meta does not allow a variable at the very start or end of the body.)
+        Plans without a template only generate audio.
       </Alert>
 
       {effectiveText ? (

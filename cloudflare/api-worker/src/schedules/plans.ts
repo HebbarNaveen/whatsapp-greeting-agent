@@ -2,7 +2,11 @@ import type { ProjectUser } from '../projects/access';
 import { audit, json, noContent, readJson } from '../lib/http';
 import { deleteMedia, getMedia, putMedia } from '../media/store';
 import { rerunMessage, runPlan, type RunnerEnv } from './runner';
-import { renderMessage, STOCK_VOICES, synthesize } from './tts';
+import { sendOneMessage } from '../whatsapp/sender';
+import {
+  parseVariables, renderMessageText, unknownPlaceholders, validateVariables,
+} from '../whatsapp/variables';
+import { STOCK_VOICES, synthesize } from './tts';
 
 type Env = RunnerEnv;
 
@@ -17,6 +21,8 @@ interface PlanRow {
   PlanType: 'BIRTHDAY' | 'ANNIVERSARY' | 'BROADCAST'; MessageText: string;
   SendTimeLocal: string; Timezone: string; BroadcastDate: string | null;
   StockVoice: string; Status: string; VoiceSampleMediaId: string | null;
+  TemplateName: string | null; TemplateLanguage: string | null;
+  TemplateVariables: string | null;
   VoiceSampleFileName: string | null; VoiceConsentAtUtc: string | null;
   CreatedAtUtc: string; UpdatedAtUtc: string; CreatedByName?: string | null;
 }
@@ -30,6 +36,9 @@ const toDto = (p: PlanRow) => ({
   timezone: p.Timezone,
   broadcastDate: p.BroadcastDate,
   stockVoice: p.StockVoice,
+  templateName: p.TemplateName,
+  templateLanguage: p.TemplateLanguage,
+  templateVariables: p.TemplateName ? parseVariables(p.TemplateVariables) : null,
   status: p.Status,
   voiceSample: p.VoiceSampleMediaId
     ? { fileName: p.VoiceSampleFileName, consentAtUtc: p.VoiceConsentAtUtc }
@@ -60,6 +69,7 @@ function validTimezone(tz: string): boolean {
 interface PlanInput {
   name?: unknown; planType?: unknown; messageText?: unknown; sendTime?: unknown;
   timezone?: unknown; broadcastDate?: unknown; stockVoice?: unknown;
+  templateName?: unknown; templateLanguage?: unknown; templateVariables?: unknown;
   targets?: unknown;
 }
 
@@ -74,6 +84,11 @@ async function validatePlan(env: Env, owner: ProjectUser, b: PlanInput) {
   const messageText = typeof b.messageText === 'string' ? b.messageText.trim() : '';
   if (!messageText || messageText.length > 500) {
     return { error: 'Message text is required (max 500 characters).' };
+  }
+
+  const unknown = unknownPlaceholders(messageText);
+  if (unknown.length > 0) {
+    return { error: `Unknown placeholder ${unknown.map(u => `{${u}}`).join(', ')}. Use {firstName}, {name}, {place}, {planName}, {date}, {age} or {yearsMarried}.` };
   }
 
   if (typeof b.sendTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.sendTime)) {
@@ -97,6 +112,18 @@ async function validatePlan(env: Env, owner: ProjectUser, b: PlanInput) {
   if (!(STOCK_VOICES as readonly string[]).includes(stockVoice)) {
     return { error: 'Unknown voice.' };
   }
+
+  const templateName = typeof b.templateName === 'string' ? b.templateName.trim() : '';
+  if (templateName && !/^[a-z0-9_]{1,512}$/.test(templateName)) {
+    return { error: 'Template name may only use lowercase letters, digits and underscores.' };
+  }
+  const templateLanguage = typeof b.templateLanguage === 'string' ? b.templateLanguage.trim() : '';
+  if (templateLanguage && !/^[a-z]{2,3}(_[A-Z]{2})?$/.test(templateLanguage)) {
+    return { error: 'Template language must look like en, en_US or hi.' };
+  }
+
+  const vars = validateVariables(b.templateVariables);
+  if ('error' in vars) return { error: vars.error };
 
   const rawTargets = Array.isArray(b.targets) ? b.targets : [];
   if (rawTargets.length > 200) return { error: 'Too many targets (max 200).' };
@@ -128,6 +155,9 @@ async function validatePlan(env: Env, owner: ProjectUser, b: PlanInput) {
     value: {
       name, planType: b.planType, messageText, sendTime: b.sendTime,
       timezone: b.timezone, broadcastDate, stockVoice,
+      templateName: templateName || null,
+      templateLanguage: templateName ? (templateLanguage || 'en') : null,
+      templateVariables: templateName ? JSON.stringify(vars.value) : null,
       targets: [...new Map(targets.map(t => [`${t.type}:${t.id}`, t])).values()],
     },
   };
@@ -193,12 +223,13 @@ export async function handleCreatePlan(request: Request, env: Env, owner: Projec
     db
       .prepare(
         `INSERT INTO SchedulePlans (Id, OwnerUserId, ProjectId, Name, PlanType, MessageText,
-           SendTimeLocal, Timezone, BroadcastDate, StockVoice, Status,
-           CreatedAtUtc, UpdatedAtUtc)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', ?, ?)`
+           SendTimeLocal, Timezone, BroadcastDate, StockVoice, TemplateName,
+           TemplateLanguage, TemplateVariables, Status, CreatedAtUtc, UpdatedAtUtc)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', ?, ?)`
       )
       .bind(id, owner.id, owner.projectId, value.name, value.planType, value.messageText,
-        value.sendTime, value.timezone, value.broadcastDate, value.stockVoice, now, now),
+        value.sendTime, value.timezone, value.broadcastDate, value.stockVoice,
+        value.templateName, value.templateLanguage, value.templateVariables, now, now),
     ...targetStatements(db, id, value.targets),
     audit(db, request, owner.id, 'PLAN_CREATED', 'SchedulePlan', id),
   ]);
@@ -225,11 +256,12 @@ export async function handleUpdatePlan(
       .prepare(
         `UPDATE SchedulePlans SET Name = ?, PlanType = ?, MessageText = ?,
            SendTimeLocal = ?, Timezone = ?, BroadcastDate = ?, StockVoice = ?,
-           UpdatedAtUtc = ?
+           TemplateName = ?, TemplateLanguage = ?, TemplateVariables = ?, UpdatedAtUtc = ?
          WHERE Id = ?`
       )
       .bind(value.name, value.planType, value.messageText, value.sendTime,
         value.timezone, value.broadcastDate, value.stockVoice,
+        value.templateName, value.templateLanguage, value.templateVariables,
         new Date().toISOString(), id),
     db.prepare('DELETE FROM SchedulePlanTargets WHERE PlanId = ?').bind(id),
     ...targetStatements(db, id, value.targets),
@@ -412,8 +444,16 @@ export async function handlePreview(
   const name = typeof body?.sampleName === 'string' && body.sampleName.trim()
     ? body.sampleName.trim().slice(0, 50) : 'Asha';
 
+  // Sample values for anything the preview recipient does not have.
+  const rendered = renderMessageText(plan.MessageText, {
+    name, place: 'Mumbai', planName: plan.Name, dateOfBirth: '1990-01-01',
+    anniversaryDate: '2010-01-01',
+    forDate: new Date().toLocaleDateString('en-CA', { timeZone: plan.Timezone }),
+  });
+  const spoken = 'text' in rendered ? rendered.text : plan.MessageText;
+
   try {
-    const audio = await synthesize(env, renderMessage(plan.MessageText, name), plan.StockVoice);
+    const audio = await synthesize(env, spoken, plan.StockVoice);
     return new Response(audio.bytes, {
       headers: { 'Content-Type': audio.contentType, 'Cache-Control': 'no-store' },
     });
@@ -449,6 +489,7 @@ export async function handleListMessages(
   const result = await env.whatsapp_greeting_agent_db
     .prepare(
       `SELECT m.Id, m.ForDate, m.RenderedText, m.Status, m.Error,
+              m.SendStatus, m.SentAtUtc, m.SendError,
               m.AudioMediaId IS NOT NULL AS HasAudio, r.Name
        FROM ScheduledMessages m INNER JOIN Recipients r ON r.Id = m.RecipientId
        WHERE m.PlanId = ?
@@ -458,12 +499,14 @@ export async function handleListMessages(
     .all<{
       Id: string; ForDate: string; RenderedText: string; Status: string;
       Error: string | null; HasAudio: number; Name: string;
+      SendStatus: string | null; SentAtUtc: string | null; SendError: string | null;
     }>();
 
   return json({
     messages: result.results.map(m => ({
       id: m.Id, recipient: m.Name, forDate: m.ForDate, text: m.RenderedText,
       status: m.Status, error: m.Error, hasAudio: m.HasAudio === 1,
+      sendStatus: m.SendStatus, sentAtUtc: m.SentAtUtc, sendError: m.SendError,
     })),
   });
 }
@@ -503,4 +546,18 @@ export async function handleRerunMessage(
     'ScheduledMessage', messageId, { status: result.status }).run();
 
   return json({ status: result.status, error: result.error });
+}
+
+export async function handleSendMessage(
+  request: Request, env: Env, owner: ProjectUser, planId: string, messageId: string
+) {
+  const plan = await getPlan(env, owner, planId);
+  if (!plan) return json({ message: 'Plan not found.' }, 404);
+
+  const result = await sendOneMessage(env, plan, messageId, new URL(request.url).origin);
+  if (!result.ok) return json({ message: result.message }, result.code);
+
+  await audit(env.whatsapp_greeting_agent_db, request, owner.id, 'MESSAGE_SENT',
+    'ScheduledMessage', messageId).run();
+  return json({ status: 'Sent' });
 }

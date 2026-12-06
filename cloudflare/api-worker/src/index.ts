@@ -19,7 +19,7 @@ import {
 import {
   handleCreatePlan, handleDeletePlan, handleDeleteVoiceSample, handleGetPlan,
   handleGetVoiceSample, handleListMessages, handleListPlans, handleMessageAudio,
-  handlePreview, handleRerunMessage, handleRunNow, handleSetPlanStatus, handleUpdatePlan,
+  handlePreview, handleRerunMessage, handleRunNow, handleSendMessage, handleSetPlanStatus, handleUpdatePlan,
   handleUploadVoiceSample,
 } from './schedules/plans';
 import { runDuePlans } from './schedules/runner';
@@ -36,6 +36,7 @@ import {
   handleUpdateMember, handleUpdateProject,
 } from './projects/projects';
 import { json } from './lib/http';
+import { handleListenAudio, handleListenPage } from './listen/listen';
 
 export interface Env {
   ENVIRONMENT: string;
@@ -49,6 +50,8 @@ export interface Env {
   MEDIA?: R2Bucket;
   /** Base64 32-byte key used to encrypt stored WhatsApp access tokens. */
   WHATSAPP_ENCRYPTION_KEY?: string;
+  /** Public origin for recipient listen links, e.g. https://greetings.naveenhebbar.com */
+  PUBLIC_BASE_URL?: string;
 }
 
 const ID = '([0-9a-fA-F-]{36})';
@@ -138,6 +141,9 @@ async function handleProjectRoutes(
   }
   if ((m = route(path, `/schedules/${ID}/messages/${ID}/rerun`)) && method === 'POST') {
     return handleRerunMessage(request, env, user, m[1], m[2]);
+  }
+  if ((m = route(path, `/schedules/${ID}/messages/${ID}/send`)) && method === 'POST') {
+    return handleSendMessage(request, env, user, m[1], m[2]);
   }
   if ((m = route(path, `/schedules/${ID}/messages/${ID}/audio`)) && method === 'GET') {
     return handleMessageAudio(request, env, user, m[1], m[2]);
@@ -237,6 +243,15 @@ export default {
         application: 'WhatsApp Greeting Agent',
         environment: env.ENVIRONMENT,
       });
+    }
+
+    // Public recipient pages, protected only by an unguessable expiring token.
+    let listen: RegExpExecArray | null;
+    if (request.method === 'GET' && (listen = /^\/listen\/([A-Za-z0-9_-]+)$/.exec(path))) {
+      return handleListenPage(env, listen[1]);
+    }
+    if (request.method === 'GET' && (listen = /^\/listen\/([A-Za-z0-9_-]+)\/audio$/.exec(path))) {
+      return handleListenAudio(env, listen[1]);
     }
 
     if (path === '/auth/login' && request.method === 'POST') {

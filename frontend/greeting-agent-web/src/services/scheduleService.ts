@@ -55,6 +55,10 @@ export const scheduleService = {
     api.post<{ status: string; error: string | null }, Record<string, never>>(
       `/schedules/${planId}/messages/${messageId}/rerun`, {}),
 
+  sendMessage: (planId: string, messageId: string) =>
+    api.post<{ status: string }, Record<string, never>>(
+      `/schedules/${planId}/messages/${messageId}/send`, {}),
+
   messageAudio: (planId: string, messageId: string) =>
     api.getBlob(`/schedules/${planId}/messages/${messageId}/audio`),
 };

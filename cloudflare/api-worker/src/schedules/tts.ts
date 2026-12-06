@@ -28,8 +28,8 @@ async function toBytes(result: unknown): Promise<Uint8Array> {
 }
 
 /**
- * English-only (aura-2-en). Requests Ogg/Opus, the format WhatsApp voice
- * notes use; falls back to the model default (MP3) if that is rejected.
+ * English-only (aura-2-en). Requests MP3, which plays in every browser (the
+ * recipient opens it from a link); falls back to the model default if rejected.
  */
 export async function synthesize(
   env: TtsEnv,
@@ -41,11 +41,9 @@ export async function synthesize(
   };
 
   try {
-    const result = await ai.run(TTS_MODEL, {
-      text, speaker, encoding: 'opus', container: 'ogg',
-    });
+    const result = await ai.run(TTS_MODEL, { text, speaker, encoding: 'mp3' });
     const bytes = await toBytes(result);
-    if (bytes.length > 0) return { contentType: 'audio/ogg', bytes };
+    if (bytes.length > 0) return { contentType: 'audio/mpeg', bytes };
   } catch {
     // fall through to default encoding
   }
@@ -60,9 +58,3 @@ export function isEnglish(language: string): boolean {
   return language === 'en' || language.startsWith('en-');
 }
 
-export function renderMessage(template: string, name: string): string {
-  const firstName = name.trim().split(/\s+/)[0] ?? name;
-  return template
-    .replace(/\{firstName\}/gi, firstName)
-    .replace(/\{name\}/gi, name.trim());
-}

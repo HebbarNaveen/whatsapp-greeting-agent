@@ -5,6 +5,7 @@
 	"compatibility_date": "2026-12-05",
 	"vars": {
 		"ENVIRONMENT": "production",
+		"PUBLIC_BASE_URL": "https://greetings.naveenhebbar.com",
 		"JWT_ISSUER": "whatsapp-greeting-agent",
 		"JWT_AUDIENCE": "whatsapp-greeting-agent-api"
 	},

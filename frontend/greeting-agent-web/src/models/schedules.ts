@@ -1,6 +1,28 @@
 export type PlanType = 'BIRTHDAY' | 'ANNIVERSARY' | 'BROADCAST';
 export type PlanStatus = 'Draft' | 'Active' | 'Paused';
 
+export type VariableSource =
+  | 'FIRST_NAME' | 'FULL_NAME' | 'AUDIO_LINK' | 'PLACE' | 'PLAN_NAME' | 'TODAY'
+  | 'AGE' | 'YEARS_MARRIED' | 'FIXED';
+
+export interface TemplateVariable { source: VariableSource; text?: string }
+
+export const VARIABLE_LABELS: Record<VariableSource, string> = {
+  FIRST_NAME: 'Recipient first name',
+  FULL_NAME: 'Recipient full name',
+  AUDIO_LINK: 'Link to the audio',
+  PLACE: 'Recipient place',
+  PLAN_NAME: 'Plan name',
+  TODAY: 'Message date (e.g. 06 Dec 2026)',
+  AGE: 'Age (needs date of birth)',
+  YEARS_MARRIED: 'Years married (needs anniversary)',
+  FIXED: 'Fixed text I type',
+};
+
+export const DEFAULT_VARIABLES: TemplateVariable[] = [
+  { source: 'FIRST_NAME' }, { source: 'AUDIO_LINK' },
+];
+
 export interface SchedulePlan {
   id: string;
   name: string;
@@ -10,6 +32,9 @@ export interface SchedulePlan {
   timezone: string;
   broadcastDate: string | null;
   stockVoice: string;
+  templateName: string | null;
+  templateLanguage: string | null;
+  templateVariables: TemplateVariable[] | null;
   status: PlanStatus;
   voiceSample: { fileName: string | null; consentAtUtc: string | null } | null;
   createdAtUtc: string;
@@ -34,6 +59,9 @@ export interface PlanInput {
   timezone: string;
   broadcastDate: string | null;
   stockVoice: string;
+  templateName: string | null;
+  templateLanguage: string | null;
+  templateVariables: TemplateVariable[] | null;
   targets: { type: 'RECIPIENT' | 'GROUP'; id: string }[];
 }
 
@@ -45,6 +73,9 @@ export interface ScheduledMessage {
   status: 'Pending' | 'Generating' | 'AudioReady' | 'Skipped' | 'Failed';
   error: string | null;
   hasAudio: boolean;
+  sendStatus: 'Sending' | 'Sent' | 'Failed' | null;
+  sentAtUtc: string | null;
+  sendError: string | null;
 }
 
 export interface RunSummary {
@@ -53,4 +84,7 @@ export interface RunSummary {
   skipped: number;
   failed: number;
   skippedNoConsent: number;
+  sent: number;
+  sendFailed: number;
+  sendNotice: string | null;
 }

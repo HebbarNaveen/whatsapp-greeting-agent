@@ -72,7 +72,9 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
 
   const describe = (s: RunSummary) =>
     `${s.queued} queued, ${s.generated} audio generated, ${s.skipped} skipped, ` +
-    `${s.failed} failed${s.skippedNoConsent ? `, ${s.skippedNoConsent} skipped (no opt-in)` : ''}.`;
+    `${s.failed} failed${s.skippedNoConsent ? `, ${s.skippedNoConsent} skipped (no opt-in)` : ''}` +
+    `${plan?.templateName ? `; WhatsApp: ${s.sent} sent, ${s.sendFailed} failed` : ''}.` +
+    `${s.sendNotice ? ` ${s.sendNotice}` : ''}`;
 
   return (
     <Dialog open={planId !== null} onClose={onClose} fullWidth maxWidth="md">
@@ -88,6 +90,10 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
                 <Chip size="small" label={plan.planType === 'BIRTHDAY' ? 'Birthday' : plan.planType === 'ANNIVERSARY' ? 'Anniversary' : `Broadcast ${plan.broadcastDate}`} />
                 <Chip size="small" label={`${plan.sendTime} ${plan.timezone}`} />
                 <Chip size="small" label={`Voice: ${plan.stockVoice}`} />
+                <Chip size="small" variant="outlined" color={plan.templateName ? 'success' : 'default'}
+                  label={plan.templateName
+                    ? `WhatsApp template: ${plan.templateName} (${plan.templateLanguage ?? 'en'})`
+                    : 'Audio only (no WhatsApp template)'} />
               </Stack>
               <Typography variant="body2" sx={{ fontStyle: 'italic' }}>“{plan.messageText}”</Typography>
               <Typography variant="caption" color="text.secondary">
@@ -179,9 +185,10 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
               </Stack>
             </Stack>
             <Typography variant="caption" color="text.secondary">
-              Audio is generated automatically when a message is due. Sending to
-              WhatsApp is not connected yet, so messages stop at “Audio ready”.
-              “Run now” processes today’s due messages immediately (plan must be Active).
+              Audio is generated automatically when a message is due. If the plan has a
+              WhatsApp template, the message is then sent with a private link to the audio
+              (valid 30 days); otherwise it stops at “Audio ready”. “Run now” processes today’s
+              due messages immediately and <b>sends them for real</b> (plan must be Active).
             </Typography>
 
             <TableContainer component={Paper} variant="outlined" sx={{ mt: 1 }}>
@@ -210,6 +217,16 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
                       <TableCell>
                         <Chip size="small" label={m.status === 'AudioReady' ? 'Audio ready' : m.status}
                           color={m.status === 'AudioReady' ? 'success' : m.status === 'Failed' ? 'error' : 'default'} />
+                        {m.sendStatus && (
+                          <Chip size="small" sx={{ ml: 0.5 }}
+                            label={m.sendStatus === 'Sent' ? 'Sent' : m.sendStatus === 'Sending' ? 'Sending…' : 'Send failed'}
+                            color={m.sendStatus === 'Sent' ? 'success' : m.sendStatus === 'Failed' ? 'error' : 'default'} />
+                        )}
+                        {m.sendError && (
+                          <Typography variant="caption" color="error" sx={{ display: 'block' }}>
+                            {m.sendError}
+                          </Typography>
+                        )}
                         {m.error && (
                           <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                             {m.error}
@@ -227,6 +244,19 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
                               await load();
                             })}>
                             {busy === `rerun-${m.id}` ? 'Rerunning…' : 'Rerun'}
+                          </Button>
+                        )}
+                        {!readOnly && plan?.templateName && m.status === 'AudioReady' && m.sendStatus !== 'Sent' && (
+                          <Button size="small" disabled={busy !== null}
+                            onClick={() => {
+                              if (!window.confirm(`Send the WhatsApp message to ${m.recipient} now?`)) return;
+                              void run(`send-${m.id}`, async () => {
+                                await scheduleService.sendMessage(planId!, m.id);
+                                setNotice(`WhatsApp message sent to ${m.recipient}.`);
+                                await load();
+                              }).then(() => load());
+                            }}>
+                            {busy === `send-${m.id}` ? 'Sending…' : m.sendStatus === 'Failed' ? 'Retry send' : 'Send'}
                           </Button>
                         )}
                         {m.hasAudio && (

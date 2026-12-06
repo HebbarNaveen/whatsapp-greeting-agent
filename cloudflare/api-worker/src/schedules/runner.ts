@@ -1,7 +1,9 @@
 import { deleteMedia, putMedia, type MediaEnv } from '../media/store';
-import { isEnglish, renderMessage, synthesize, type TtsEnv } from './tts';
+import { isEnglish, synthesize, type TtsEnv } from './tts';
+import { renderMessageText } from '../whatsapp/variables';
+import { sendPlanMessages, emptySendSummary, type SenderEnv } from '../whatsapp/sender';
 
-export type RunnerEnv = MediaEnv & TtsEnv;
+export type RunnerEnv = MediaEnv & TtsEnv & SenderEnv;
 
 const MAX_ATTEMPTS = 3;
 const STALE_GENERATING_MINUTES = 10;
@@ -16,6 +18,10 @@ interface PlanRow {
   Timezone: string;
   BroadcastDate: string | null;
   StockVoice: string;
+  Name: string;
+  TemplateName: string | null;
+  TemplateLanguage: string | null;
+  TemplateVariables: string | null;
 }
 
 export interface RunSummary {
@@ -24,6 +30,10 @@ export interface RunSummary {
   skipped: number;
   failed: number;
   skippedNoConsent: number;
+  sent: number;
+  sendFailed: number;
+  /** Why nothing was sent, e.g. no WhatsApp connection. */
+  sendNotice: string | null;
 }
 
 /** Local date (YYYY-MM-DD) and time (HH:MM) in an IANA timezone. */
@@ -55,7 +65,7 @@ function birthdayMonthDays(date: string): string[] {
 
 /** Recipient ids targeted by a plan (direct + via groups), owner-scoped. */
 const TARGETED_RECIPIENTS = `
-  SELECT r.Id, r.Name, r.PreferredLanguage, r.DateOfBirth, r.AnniversaryDate,
+  SELECT r.Id, r.Name, r.Place, r.PreferredLanguage, r.DateOfBirth, r.AnniversaryDate,
          r.OptInConfirmedAtUtc, r.OptedOutAtUtc
   FROM Recipients r
   WHERE r.ProjectId = ?2 AND (
@@ -83,7 +93,7 @@ async function queueDueMessages(
     .prepare(TARGETED_RECIPIENTS)
     .bind(plan.Id, plan.ProjectId)
     .all<{
-      Id: string; Name: string; PreferredLanguage: string;
+      Id: string; Name: string; Place: string | null; PreferredLanguage: string;
       DateOfBirth: string | null; AnniversaryDate: string | null;
       OptInConfirmedAtUtc: string | null;
       OptedOutAtUtc: string | null;
@@ -104,16 +114,25 @@ async function queueDueMessages(
       continue;
     }
 
+    // A recipient missing a value the text needs fails on its own, with a reason.
+    const rendered = renderMessageText(plan.MessageText, {
+      name: r.Name, place: r.Place, planName: plan.Name, forDate: now.date,
+      dateOfBirth: r.DateOfBirth, anniversaryDate: r.AnniversaryDate,
+    });
+    const failed = 'error' in rendered;
+
     statements.push(
       db
         .prepare(
           `INSERT OR IGNORE INTO ScheduledMessages
              (Id, PlanId, OwnerUserId, RecipientId, ForDate, RenderedText,
-              Status, CreatedAtUtc, UpdatedAtUtc)
-           VALUES (?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`
+              Status, Attempts, Error, CreatedAtUtc, UpdatedAtUtc)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(crypto.randomUUID(), plan.Id, plan.OwnerUserId, r.Id, now.date,
-          renderMessage(plan.MessageText, r.Name), stamp, stamp)
+          failed ? plan.MessageText : rendered.text,
+          failed ? 'Failed' : 'Pending', failed ? MAX_ATTEMPTS : 0,
+          failed ? rendered.error : null, stamp, stamp)
     );
   }
 
@@ -228,14 +247,16 @@ export async function rerunMessage(
 
   const msg = await db
     .prepare(
-      `SELECT m.Id, m.Status, m.UpdatedAtUtc, m.AudioMediaId, r.Name,
-              r.OptInConfirmedAtUtc, r.OptedOutAtUtc
+      `SELECT m.Id, m.Status, m.UpdatedAtUtc, m.AudioMediaId, m.ForDate, r.Name, r.Place,
+              r.DateOfBirth, r.AnniversaryDate, r.OptInConfirmedAtUtc, r.OptedOutAtUtc
        FROM ScheduledMessages m INNER JOIN Recipients r ON r.Id = m.RecipientId
        WHERE m.Id = ? AND m.PlanId = ?`
     )
     .bind(messageId, plan.Id)
     .first<{
       Id: string; Status: string; UpdatedAtUtc: string; AudioMediaId: string | null;
+      ForDate: string; Place: string | null; DateOfBirth: string | null;
+      AnniversaryDate: string | null;
       Name: string; OptInConfirmedAtUtc: string | null; OptedOutAtUtc: string | null;
     }>();
 
@@ -248,13 +269,28 @@ export async function rerunMessage(
     return { ok: false, code: 409, message: 'This recipient has not opted in or has opted out.' };
   }
 
+  const rendered = renderMessageText(plan.MessageText, {
+    name: msg.Name, place: msg.Place, planName: plan.Name, forDate: msg.ForDate,
+    dateOfBirth: msg.DateOfBirth, anniversaryDate: msg.AnniversaryDate,
+  });
+  if ('error' in rendered) {
+    await db
+      .prepare(
+        `UPDATE ScheduledMessages SET Status = 'Failed', Attempts = ?, Error = ?, UpdatedAtUtc = ?
+         WHERE Id = ?`
+      )
+      .bind(MAX_ATTEMPTS, rendered.error, new Date().toISOString(), msg.Id)
+      .run();
+    return { ok: true, status: 'Failed', error: rendered.error };
+  }
+
   await db
     .prepare(
       `UPDATE ScheduledMessages
        SET Status = 'Pending', Attempts = 0, Error = NULL, RenderedText = ?, UpdatedAtUtc = ?
        WHERE Id = ?`
     )
-    .bind(renderMessage(plan.MessageText, msg.Name), new Date().toISOString(), msg.Id)
+    .bind(rendered.text, new Date().toISOString(), msg.Id)
     .run();
 
   await generatePending(env, plan, { remaining: 1 }, emptySummary(), msg.Id);
@@ -279,7 +315,10 @@ export async function rerunMessage(
 }
 
 export function emptySummary(): RunSummary {
-  return { queued: 0, generated: 0, skipped: 0, failed: 0, skippedNoConsent: 0 };
+  return {
+    queued: 0, generated: 0, skipped: 0, failed: 0, skippedNoConsent: 0,
+    sent: 0, sendFailed: 0, sendNotice: null,
+  };
 }
 
 /** Processes one plan: queue due messages, then generate their audio. */
@@ -291,6 +330,13 @@ export async function runPlan(
   const summary = emptySummary();
   await queueDueMessages(env, plan, options.ignoreSendTime ?? false, summary);
   await generatePending(env, plan, options.budget ?? { remaining: 50 }, summary);
+
+  // Send today's messages when the plan has a WhatsApp template.
+  const send = emptySendSummary();
+  await sendPlanMessages(env, plan, localNow(plan.Timezone).date, send);
+  summary.sent = send.sent;
+  summary.sendFailed = send.sendFailed;
+  summary.sendNotice = send.notice;
   return summary;
 }
 
@@ -299,7 +345,8 @@ export async function runDuePlans(env: RunnerEnv): Promise<void> {
   const plans = await env.whatsapp_greeting_agent_db
     .prepare(
       `SELECT s.Id, s.OwnerUserId, s.ProjectId, s.PlanType, s.MessageText,
-              s.SendTimeLocal, s.Timezone, s.BroadcastDate, s.StockVoice
+              s.SendTimeLocal, s.Timezone, s.BroadcastDate, s.StockVoice,
+              s.Name, s.TemplateName, s.TemplateLanguage, s.TemplateVariables
        FROM SchedulePlans s INNER JOIN Projects p ON p.Id = s.ProjectId
        WHERE s.Status = 'Active' AND p.IsActive = 1`
     )

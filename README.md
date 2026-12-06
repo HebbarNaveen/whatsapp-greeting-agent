@@ -977,3 +977,18 @@ Everything is organised into **projects**, each fully isolated from the others.
 ### 7.7h Excel upload template
 
 `frontend/greeting-agent-web/public/recipients-template.xlsx` has a **Recipients** sheet (header row only, text-formatted columns, dropdowns for language and gender, validation for mobile/dates/email), a **Read me** sheet with steps and a sample row, and a **Languages** sheet feeding the dropdown. Users fill in the Recipients sheet and upload the saved `.xlsx` directly (Recipients > Import from Excel). The browser reads it with `read-excel-file` (`services/spreadsheet.ts`) and sends the rows to the unchanged import endpoint; the UI no longer mentions CSV. The language list is generated from `cloudflare/api-worker/src/lib/languages.ts` - if that list changes, regenerate the workbook. The example row deliberately lives on the Read me sheet, since every row on Recipients is imported.
+
+### 7.7i WhatsApp template sending (audio link)
+
+A schedule plan can name an **approved WhatsApp template** (plan field *WhatsApp template name* + language). When a message's audio is ready the Worker sends the template to the recipient via the project's WhatsApp connection. The plan maps each body variable (`{{1}}`, `{{2}}`, ... up to 20) to a value: recipient first/full name, **link to the audio**, place, plan name, message date, age, years married, or fixed text (default: `{{1}}` = first name, `{{2}}` = audio link; see `src/whatsapp/variables.ts`). The number of variables must match the approved template. A recipient with a missing value (e.g. no place) fails that message with a clear error instead of sending. Example body: *"Hello {{1}}, we have a personal voice greeting for you. Listen here: {{2}} Warm wishes from our team."* (Meta forbids a variable at the very start or end of the body.) Plans without a template only generate audio.
+
+- Why a link: WhatsApp only lets a business start a conversation with an approved template, and templates cannot contain audio.
+- Link: `https://<host>/api/listen/<token>` (public player page) and `/audio`. The token is 256-bit random, expires after 30 days, unknown/expired tokens return 404. Audio is generated as MP3 so it plays on every device. `PUBLIC_BASE_URL` (wrangler var) sets the host used in links.
+- Safety: a message is claimed before sending and never auto-retried after an ambiguous failure; Meta rejections are not retried; opted-out/no-consent recipients are never sent; only today's messages are auto-sent; "Send"/"Retry send" per message sends manually. "Run now" sends for real.
+- Per message the UI shows Sent / Send failed with Meta's error. No webhook (delivery receipts) yet.
+- Test number: works for up to 5 verified recipients; `hello_world` is pre-approved but has no variables, so create a template with the two variables above.
+- Not verified against a live Meta account yet: only the rejection path (invalid token) has been exercised.
+
+### 7.7j Placeholders in the spoken text
+
+The plan's message text accepts `{firstName}`, `{name}` (full name), `{place}`, `{planName}`, `{date}` (message date, e.g. 06 Dec 2026), `{age}` (from date of birth) and `{yearsMarried}` (from anniversary), case-insensitive; typos such as `{frstName}` are rejected when saving. A recipient lacking a value the text uses (e.g. no place) gets a Failed message with a clear reason (and `Rerun` re-checks after the recipient is fixed). Preview uses sample values (Mumbai, age 36, 16 years married). Shared logic: `src/whatsapp/variables.ts`. The Add/Edit plan dialog is laid out in five sections (Plan, Audience, When, Message and voice, WhatsApp delivery) with click-to-insert placeholder chips.
