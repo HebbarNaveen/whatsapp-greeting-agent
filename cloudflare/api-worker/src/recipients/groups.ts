@@ -64,6 +64,33 @@ export async function handleCreateGroup(
   return json({ id, name, memberCount: 0 }, 201);
 }
 
+export async function handleRenameGroup(
+  request: Request, env: Env, owner: ProjectUser, groupId: string
+): Promise<Response> {
+  const body = await readJson<{ name?: unknown }>(request);
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+
+  if (!name || name.length > 80) {
+    return json({ message: 'Group name is required (max 80 characters).' }, 400);
+  }
+
+  const db = env.whatsapp_greeting_agent_db;
+  let changes = 0;
+  try {
+    const res = await db
+      .prepare('UPDATE RecipientGroups SET Name = ?, NameNormalized = ? WHERE Id = ? AND ProjectId = ?')
+      .bind(name, name.toLowerCase(), groupId, owner.projectId)
+      .run();
+    changes = res.meta.changes ?? 0;
+  } catch {
+    return json({ message: 'A group with this name already exists.' }, 409);
+  }
+
+  if (changes === 0) return json({ message: 'Group not found.' }, 404);
+  await audit(db, request, owner.id, 'GROUP_RENAMED', 'RecipientGroup', groupId).run();
+  return json({ id: groupId, name });
+}
+
 export async function handleDeleteGroup(
   request: Request, env: Env, owner: ProjectUser, groupId: string
 ): Promise<Response> {
@@ -82,7 +109,44 @@ export async function handleDeleteGroup(
 export async function handleAddMembers(
   request: Request, env: Env, owner: ProjectUser, groupId: string
 ): Promise<Response> {
-  const body = await readJson<{ recipientIds?: unknown }>(request);
+  const body = await readJson<{
+    recipientIds?: unknown; all?: unknown; q?: unknown; sourceGroupId?: unknown;
+  }>(request);
+
+  if (body?.all === true) {
+    // Add every recipient matching the current search / group filter.
+    const db = env.whatsapp_greeting_agent_db;
+    if (!(await groupExists(db, owner.projectId, groupId))) {
+      return json({ message: 'Group not found.' }, 404);
+    }
+    const q = (typeof body.q === 'string' ? body.q : '').trim().toLowerCase().slice(0, 100);
+    const where = ['r.ProjectId = ?'];
+    const params: unknown[] = [owner.projectId];
+    if (q) {
+      where.push(
+        `(LOWER(r.Name) LIKE ? ESCAPE '\\' OR r.MobileE164 LIKE ? ESCAPE '\\'
+          OR LOWER(COALESCE(r.Place, '')) LIKE ? ESCAPE '\\')`
+      );
+      const like = `%${q.replace(/[\\%_]/g, m => '\\' + m)}%`;
+      params.push(like, like, like);
+    }
+    if (typeof body.sourceGroupId === 'string' && body.sourceGroupId) {
+      where.push(
+        `r.Id IN (SELECT m.RecipientId FROM RecipientGroupMembers m
+                  INNER JOIN RecipientGroups g ON g.Id = m.GroupId
+                  WHERE m.GroupId = ? AND g.ProjectId = ?)`
+      );
+      params.push(body.sourceGroupId, owner.projectId);
+    }
+    const res = await db
+      .prepare(
+        `INSERT OR IGNORE INTO RecipientGroupMembers (GroupId, RecipientId, AddedAtUtc)
+         SELECT ?, r.Id, ? FROM Recipients r WHERE ${where.join(' AND ')}`
+      )
+      .bind(groupId, new Date().toISOString(), ...params)
+      .run();
+    return json({ added: res.meta.changes ?? 0 });
+  }
 
   if (
     !body || !Array.isArray(body.recipientIds) ||

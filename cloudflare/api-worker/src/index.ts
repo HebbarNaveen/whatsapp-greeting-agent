@@ -14,7 +14,7 @@ import {
 } from './recipients/recipients';
 import {
   handleAddMembers, handleCreateGroup, handleDeleteGroup, handleListGroups,
-  handleRemoveMember,
+  handleRemoveMember, handleRenameGroup,
 } from './recipients/groups';
 import {
   handleCreatePlan, handleDeletePlan, handleDeleteVoiceSample, handleGetPlan,
@@ -103,6 +103,9 @@ async function handleProjectRoutes(
   // ---- Groups ----
   if (path === '/groups' && method === 'GET') return handleListGroups(request, env, user);
   if (path === '/groups' && method === 'POST') return handleCreateGroup(request, env, user);
+  if ((m = route(path, `/groups/${ID}`)) && method === 'PUT') {
+    return handleRenameGroup(request, env, user, m[1]);
+  }
   if ((m = route(path, `/groups/${ID}`)) && method === 'DELETE') {
     return handleDeleteGroup(request, env, user, m[1]);
   }

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } fr
 
 import {
   Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent,
-  DialogTitle, FormControlLabel, List, ListItemButton, ListItemText, MenuItem,
-  Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead,
-  TableRow, TextField, Typography,
+  DialogTitle, FormControlLabel, IconButton, List, ListItemButton, ListItemText,
+  MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead,
+  TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
+import DeleteOutline from '@mui/icons-material/DeleteOutlined';
+import EditOutlined from '@mui/icons-material/EditOutlined';
 
 import { recipientService } from '../services/recipientService';
 import { readRecipientsWorkbook } from '../services/spreadsheet';
@@ -46,6 +48,7 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
 
   const [newGroup, setNewGroup] = useState('');
   const [addTarget, setAddTarget] = useState('');
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
 
   const [importOpen, setImportOpen] = useState(false);
   const [fileText, setFileText] = useState('');
@@ -97,6 +100,34 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
       await loadGroups();
     } catch (err) {
       fail(err, 'Unable to create group.');
+    }
+  };
+
+  const handleRenameGroup = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!renaming) return;
+    setError(null);
+    try {
+      await recipientService.renameGroup(renaming.id, renaming.name.trim());
+      setRenaming(null);
+      setNotice('Group renamed.');
+      await loadGroups();
+    } catch (err) {
+      fail(err, 'Unable to rename group.');
+    }
+  };
+
+  const handleAddAllToGroup = async () => {
+    if (!addTarget) return;
+    setError(null);
+    try {
+      const { added } = await recipientService.addAllToGroup(addTarget, query, groupId);
+      const target = groups.find(g => g.id === addTarget)?.name ?? 'the group';
+      setNotice(`${added} recipient(s) added to "${target}".`);
+      setSelected(new Set());
+      await loadGroups();
+    } catch (err) {
+      fail(err, 'Unable to add to group.');
     }
   };
 
@@ -222,6 +253,15 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
     }
   };
 
+  const allOnPageSelected = recipients.length > 0 && recipients.every(r => selected.has(r.id));
+  const someOnPageSelected = recipients.some(r => selected.has(r.id));
+  const toggleAllOnPage = () =>
+    setSelected(allOnPageSelected ? new Set() : new Set(recipients.map(r => r.id)));
+  const filterLabel = [
+    query ? `matching “${query}”` : '',
+    groupId ? `in “${groups.find(g => g.id === groupId)?.name ?? 'group'}”` : '',
+  ].filter(Boolean).join(' ') || 'in this project';
+
   const toggle = (id: string) =>
     setSelected(prev => {
       const next = new Set(prev);
@@ -254,8 +294,14 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice(null)}>{notice}</Alert>}
 
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} sx={{ alignItems: 'flex-start' }}>
-        <Paper variant="outlined" sx={{ width: { xs: '100%', md: 260 }, flexShrink: 0 }}>
-          <List dense disablePadding>
+        <Paper variant="outlined" sx={{
+          width: { xs: '100%', md: 280 }, flexShrink: 0, overflow: 'hidden',
+          position: { md: 'sticky' }, top: { md: 16 },
+        }}>
+          <Typography variant="overline" color="text.secondary" sx={{ px: 2, pt: 1.5, display: 'block' }}>
+            Groups
+          </Typography>
+          <List dense disablePadding sx={{ maxHeight: { md: '60vh' }, overflowY: 'auto' }}>
             <ListItemButton selected={groupId === null}
               onClick={() => { setGroupId(null); setPage(1); }}>
               <ListItemText primary="All recipients" />
@@ -263,22 +309,36 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
             {groups.map(g => (
               <ListItemButton key={g.id} selected={groupId === g.id}
                 onClick={() => { setGroupId(g.id); setPage(1); }}>
-                <ListItemText primary={g.name} secondary={`${g.memberCount} member(s)`} />
+                <ListItemText primary={g.name}
+                  secondary={`${g.memberCount} member${g.memberCount === 1 ? '' : 's'}`}
+                  slotProps={{ primary: { noWrap: true } }} />
                 {!readOnly && (
-                  <Button size="small" color="error"
-                    onClick={e => { e.stopPropagation(); void handleDeleteGroup(g); }}>
-                    Delete
-                  </Button>
+                  <Stack direction="row" onClick={e => e.stopPropagation()}>
+                    <Tooltip title="Rename group">
+                      <IconButton size="small" aria-label={`Rename ${g.name}`}
+                        onClick={() => setRenaming({ id: g.id, name: g.name })}>
+                        <EditOutlined fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Delete group">
+                      <IconButton size="small" color="error" aria-label={`Delete ${g.name}`}
+                        onClick={() => void handleDeleteGroup(g)}>
+                        <DeleteOutline fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </Stack>
                 )}
               </ListItemButton>
             ))}
           </List>
           {!readOnly && (
             <Stack component="form" onSubmit={handleCreateGroup} direction="row"
-              spacing={1} sx={{ p: 1.5 }}>
-              <TextField size="small" placeholder="New group" value={newGroup}
+              spacing={1} sx={{ p: 1.5, borderTop: 1, borderColor: 'divider' }}>
+              <TextField size="small" placeholder="New group name" value={newGroup} fullWidth
+                slotProps={{ htmlInput: { maxLength: 80 } }}
                 onChange={e => setNewGroup(e.target.value)} />
-              <Button type="submit" disabled={!newGroup.trim()}>Add</Button>
+              <Button type="submit" variant="contained" disableElevation
+                disabled={!newGroup.trim()}>Create</Button>
             </Stack>
           )}
         </Paper>
@@ -288,32 +348,56 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
             <TextField size="small" placeholder="Search name, mobile or place" value={query}
               onChange={e => { setQuery(e.target.value); setPage(1); }}
               sx={{ flexGrow: 1 }} />
-            {!readOnly && (
-              <>
-                <TextField select size="small" label="Add selected to group"
-                  value={addTarget} onChange={e => setAddTarget(e.target.value)}
-                  sx={{ minWidth: 200 }}>
+          </Stack>
+
+          {!readOnly && (
+            <Paper variant="outlined" sx={{
+              p: 1.5, mb: 2, bgcolor: selected.size > 0 ? 'action.selected' : 'transparent',
+            }}>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}
+                sx={{ alignItems: { md: 'center' } }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 110 }}>
+                  {selected.size > 0 ? `${selected.size} selected` : 'Bulk actions'}
+                </Typography>
+                <TextField select size="small" label="Group" value={addTarget}
+                  onChange={e => setAddTarget(e.target.value)} sx={{ minWidth: 180 }}
+                  helperText={groups.length === 0 ? 'Create a group first' : undefined}>
                   {groups.map(g => <MenuItem key={g.id} value={g.id}>{g.name}</MenuItem>)}
                 </TextField>
-                <Button variant="outlined" disabled={!addTarget || selected.size === 0}
+                <Button variant="contained" disableElevation
+                  disabled={!addTarget || selected.size === 0}
                   onClick={() => void handleAddToGroup()}>
-                  Add ({selected.size})
+                  Add selected
+                </Button>
+                <Button variant="outlined" disabled={!addTarget || recipients.length === 0}
+                  onClick={() => void handleAddAllToGroup()}>
+                  Add all {filterLabel}
                 </Button>
                 {groupId && (
                   <Button color="error" disabled={selected.size === 0}
                     onClick={() => void handleRemoveFromGroup()}>
-                    Remove from group
+                    Remove from this group
                   </Button>
                 )}
-              </>
-            )}
-          </Stack>
+              </Stack>
+            </Paper>
+          )}
 
           <TableContainer component={Paper} variant="outlined">
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell padding="checkbox" />
+                  <TableCell padding="checkbox">
+                    {!readOnly && (
+                      <Tooltip title={allOnPageSelected ? 'Clear selection' : 'Select all on this page'}>
+                        <Checkbox checked={allOnPageSelected}
+                          indeterminate={!allOnPageSelected && someOnPageSelected}
+                          disabled={recipients.length === 0}
+                          onChange={toggleAllOnPage}
+                          slotProps={{ input: { 'aria-label': 'Select all on this page' } }} />
+                      </Tooltip>
+                    )}
+                  </TableCell>
                   <TableCell>Name</TableCell>
                   <TableCell>Mobile</TableCell>
                   <TableCell>Age / DOB</TableCell>
@@ -332,7 +416,7 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
                   </TableRow>
                 )}
                 {recipients.map(r => (
-                  <TableRow key={r.id} hover>
+                  <TableRow key={r.id} hover selected={selected.has(r.id)}>
                     <TableCell padding="checkbox">
                       {!readOnly && <Checkbox checked={selected.has(r.id)} onChange={() => toggle(r.id)} />}
                     </TableCell>
@@ -387,6 +471,25 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
           </Stack>
         </Box>
       </Stack>
+
+      {/* Rename group dialog */}
+      <Dialog open={renaming !== null} onClose={() => setRenaming(null)} fullWidth maxWidth="xs">
+        <Box component="form" onSubmit={handleRenameGroup}>
+          <DialogTitle>Rename group</DialogTitle>
+          <DialogContent>
+            <TextField autoFocus fullWidth label="Group name" sx={{ mt: 1 }}
+              value={renaming?.name ?? ''}
+              slotProps={{ htmlInput: { maxLength: 80 } }}
+              onChange={e => setRenaming(r => (r ? { ...r, name: e.target.value } : r))} />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setRenaming(null)}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={!renaming?.name.trim()}>
+              Save
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
 
       {/* Import dialog */}
       <Dialog open={importOpen} onClose={closeImport} fullWidth maxWidth="sm">

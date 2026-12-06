@@ -53,6 +53,18 @@ export const recipientService = {
     return api.post<RecipientGroup, { name: string }>('/groups', { name });
   },
 
+  renameGroup(id: string, name: string): Promise<void> {
+    return api.put<void, { name: string }>(`/groups/${id}`, { name });
+  },
+
+  addAllToGroup(
+    groupId: string, q: string, sourceGroupId: string | null
+  ): Promise<{ added: number }> {
+    return api.post<{ added: number }, { all: true; q: string; sourceGroupId: string | null }>(
+      `/groups/${groupId}/members`, { all: true, q, sourceGroupId }
+    );
+  },
+
   deleteGroup(id: string): Promise<void> {
     return api.delete<void>(`/groups/${id}`);
   },
