@@ -13,6 +13,7 @@ export interface SchedulePlan {
   status: PlanStatus;
   voiceSample: { fileName: string | null; consentAtUtc: string | null } | null;
   createdAtUtc: string;
+  createdBy: string | null;
 }
 
 export interface PlanTarget {

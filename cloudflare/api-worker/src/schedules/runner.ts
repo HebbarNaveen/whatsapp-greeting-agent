@@ -9,6 +9,7 @@ const STALE_GENERATING_MINUTES = 10;
 interface PlanRow {
   Id: string;
   OwnerUserId: string;
+  ProjectId: string;
   PlanType: 'BIRTHDAY' | 'ANNIVERSARY' | 'BROADCAST';
   MessageText: string;
   SendTimeLocal: string;
@@ -57,13 +58,13 @@ const TARGETED_RECIPIENTS = `
   SELECT r.Id, r.Name, r.PreferredLanguage, r.DateOfBirth, r.AnniversaryDate,
          r.OptInConfirmedAtUtc, r.OptedOutAtUtc
   FROM Recipients r
-  WHERE r.OwnerUserId = ?1 AND (
+  WHERE r.ProjectId = ?2 AND (
     r.Id IN (SELECT TargetId FROM SchedulePlanTargets
-             WHERE PlanId = ?2 AND TargetType = 'RECIPIENT')
+             WHERE PlanId = ?1 AND TargetType = 'RECIPIENT')
     OR r.Id IN (SELECT m.RecipientId FROM RecipientGroupMembers m
                 INNER JOIN SchedulePlanTargets t
                   ON t.TargetId = m.GroupId AND t.TargetType = 'GROUP'
-                WHERE t.PlanId = ?2)
+                WHERE t.PlanId = ?1)
   )`;
 
 async function queueDueMessages(
@@ -80,7 +81,7 @@ async function queueDueMessages(
   const db = env.whatsapp_greeting_agent_db;
   const rows = await db
     .prepare(TARGETED_RECIPIENTS)
-    .bind(plan.OwnerUserId, plan.Id)
+    .bind(plan.Id, plan.ProjectId)
     .all<{
       Id: string; Name: string; PreferredLanguage: string;
       DateOfBirth: string | null; AnniversaryDate: string | null;
@@ -138,13 +139,13 @@ async function generatePending(
     .prepare(
       `SELECT m.Id, m.RenderedText, r.PreferredLanguage
        FROM ScheduledMessages m INNER JOIN Recipients r ON r.Id = m.RecipientId
-       WHERE m.PlanId = ?1 AND m.OwnerUserId = ?2 AND m.Attempts < ?3
+       WHERE m.PlanId = ?1 AND m.Attempts < ?2
          AND (m.Status IN ('Pending', 'Failed')
-              OR (m.Status = 'Generating' AND m.UpdatedAtUtc < ?4))
-         AND (?5 IS NULL OR m.Id = ?5)
+              OR (m.Status = 'Generating' AND m.UpdatedAtUtc < ?3))
+         AND (?4 IS NULL OR m.Id = ?4)
        ORDER BY m.CreatedAtUtc LIMIT 100`
     )
-    .bind(plan.Id, plan.OwnerUserId, MAX_ATTEMPTS, staleBefore, onlyMessageId ?? null)
+    .bind(plan.Id, MAX_ATTEMPTS, staleBefore, onlyMessageId ?? null)
     .all<{ Id: string; RenderedText: string; PreferredLanguage: string }>();
 
   const cache = new Map<string, { id: string }>();
@@ -152,20 +153,11 @@ async function generatePending(
   for (const m of pending.results) {
     const now = new Date().toISOString();
 
-    if (!isEnglish(m.PreferredLanguage)) {
-      await db
-        .prepare(
-          `UPDATE ScheduledMessages SET Status = 'Skipped', Error = ?, UpdatedAtUtc = ?
-           WHERE Id = ?`
-        )
-        .bind(
-          `Voice generation currently supports English only (recipient language: ${m.PreferredLanguage}).`,
-          now, m.Id
-        )
-        .run();
-      summary.skipped++;
-      continue;
-    }
+    // The voice model is English-only: other languages fall back to English
+    // and the message records that fact.
+    const note = isEnglish(m.PreferredLanguage)
+      ? null
+      : `Generated in English (voice not available for recipient language: ${m.PreferredLanguage}).`;
 
     if (budget.remaining <= 0) return;
 
@@ -197,10 +189,10 @@ async function generatePending(
       await db
         .prepare(
           `UPDATE ScheduledMessages
-           SET Status = 'AudioReady', AudioMediaId = ?, Error = NULL, UpdatedAtUtc = ?
+           SET Status = 'AudioReady', AudioMediaId = ?, Error = ?, UpdatedAtUtc = ?
            WHERE Id = ?`
         )
-        .bind(mediaId, new Date().toISOString(), m.Id)
+        .bind(mediaId, note, new Date().toISOString(), m.Id)
         .run();
       summary.generated++;
     } catch (error) {
@@ -239,9 +231,9 @@ export async function rerunMessage(
       `SELECT m.Id, m.Status, m.UpdatedAtUtc, m.AudioMediaId, r.Name,
               r.OptInConfirmedAtUtc, r.OptedOutAtUtc
        FROM ScheduledMessages m INNER JOIN Recipients r ON r.Id = m.RecipientId
-       WHERE m.Id = ? AND m.PlanId = ? AND m.OwnerUserId = ?`
+       WHERE m.Id = ? AND m.PlanId = ?`
     )
-    .bind(messageId, plan.Id, plan.OwnerUserId)
+    .bind(messageId, plan.Id)
     .first<{
       Id: string; Status: string; UpdatedAtUtc: string; AudioMediaId: string | null;
       Name: string; OptInConfirmedAtUtc: string | null; OptedOutAtUtc: string | null;
@@ -306,9 +298,10 @@ export async function runPlan(
 export async function runDuePlans(env: RunnerEnv): Promise<void> {
   const plans = await env.whatsapp_greeting_agent_db
     .prepare(
-      `SELECT Id, OwnerUserId, PlanType, MessageText, SendTimeLocal, Timezone,
-              BroadcastDate, StockVoice
-       FROM SchedulePlans WHERE Status = 'Active'`
+      `SELECT s.Id, s.OwnerUserId, s.ProjectId, s.PlanType, s.MessageText,
+              s.SendTimeLocal, s.Timezone, s.BroadcastDate, s.StockVoice
+       FROM SchedulePlans s INNER JOIN Projects p ON p.Id = s.ProjectId
+       WHERE s.Status = 'Active' AND p.IsActive = 1`
     )
     .all<PlanRow>();
 

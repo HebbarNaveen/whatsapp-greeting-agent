@@ -1,4 +1,4 @@
-import type { CurrentUser } from '../auth/me';
+import type { ProjectUser } from '../projects/access';
 import { audit, json, noContent, pagination, readJson } from '../lib/http';
 import { mapHeaders, parseCsv, validateRecipient, type RecipientInput } from './csv';
 
@@ -47,15 +47,15 @@ function toDto(r: RecipientRow) {
 }
 
 export async function handleListRecipients(
-  request: Request, env: Env, owner: CurrentUser
+  request: Request, env: Env, owner: ProjectUser
 ): Promise<Response> {
   const url = new URL(request.url);
   const { page, pageSize, offset } = pagination(url);
   const q = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100);
   const groupId = url.searchParams.get('groupId');
 
-  const where = ['r.OwnerUserId = ?'];
-  const params: unknown[] = [owner.id];
+  const where = ['r.ProjectId = ?'];
+  const params: unknown[] = [owner.projectId];
 
   if (q) {
     where.push(
@@ -69,9 +69,9 @@ export async function handleListRecipients(
     where.push(
       `r.Id IN (SELECT m.RecipientId FROM RecipientGroupMembers m
                 INNER JOIN RecipientGroups g ON g.Id = m.GroupId
-                WHERE m.GroupId = ? AND g.OwnerUserId = ?)`
+                WHERE m.GroupId = ? AND g.ProjectId = ?)`
     );
-    params.push(groupId, owner.id);
+    params.push(groupId, owner.projectId);
   }
 
   const result = await env.whatsapp_greeting_agent_db
@@ -89,7 +89,7 @@ export async function handleListRecipients(
 }
 
 export async function handleCreateRecipient(
-  request: Request, env: Env, owner: CurrentUser
+  request: Request, env: Env, owner: ProjectUser
 ): Promise<Response> {
   const body = await readJson<{
     name?: string; email?: string; mobile?: string; dob?: string;
@@ -110,12 +110,12 @@ export async function handleCreateRecipient(
     await db.batch([
       db
         .prepare(
-          `INSERT INTO Recipients (Id, OwnerUserId, Name, Email, MobileE164,
+          `INSERT INTO Recipients (Id, OwnerUserId, ProjectId, Name, Email, MobileE164,
              DateOfBirth, PreferredLanguage, OptInConfirmedAtUtc,
              Gender, Place, AnniversaryDate, CreatedAtUtc, UpdatedAtUtc)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .bind(id, owner.id, value.name, value.email, value.mobileE164,
+        .bind(id, owner.id, owner.projectId, value.name, value.email, value.mobileE164,
           value.dateOfBirth, value.preferredLanguage,
           body.consentConfirmed === true ? now : null,
           value.gender, value.place, value.anniversaryDate, now, now),
@@ -129,7 +129,7 @@ export async function handleCreateRecipient(
 }
 
 export async function handleUpdateRecipient(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ): Promise<Response> {
   const body = await readJson<{
     name?: string; email?: string; mobile?: string; dob?: string;
@@ -153,11 +153,11 @@ export async function handleUpdateRecipient(
            OptInConfirmedAtUtc = CASE WHEN ? = 1
              THEN COALESCE(OptInConfirmedAtUtc, ?) ELSE OptInConfirmedAtUtc END,
            UpdatedAtUtc = ?
-         WHERE Id = ? AND OwnerUserId = ?`
+         WHERE Id = ? AND ProjectId = ?`
       )
       .bind(value.name, value.email, value.mobileE164, value.dateOfBirth,
         value.preferredLanguage, value.gender, value.place, value.anniversaryDate,
-        body.consentConfirmed === true ? 1 : 0, now, now, id, owner.id)
+        body.consentConfirmed === true ? 1 : 0, now, now, id, owner.projectId)
       .run();
 
     if (res.meta.changes === 0) return json({ message: 'Recipient not found.' }, 404);
@@ -170,12 +170,12 @@ export async function handleUpdateRecipient(
 }
 
 export async function handleDeleteRecipient(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ): Promise<Response> {
   const db = env.whatsapp_greeting_agent_db;
   const res = await db
-    .prepare('DELETE FROM Recipients WHERE Id = ? AND OwnerUserId = ?')
-    .bind(id, owner.id)
+    .prepare('DELETE FROM Recipients WHERE Id = ? AND ProjectId = ?')
+    .bind(id, owner.projectId)
     .run();
 
   if (res.meta.changes === 0) return json({ message: 'Recipient not found.' }, 404);
@@ -185,7 +185,7 @@ export async function handleDeleteRecipient(
 }
 
 export async function handleImportRecipients(
-  request: Request, env: Env, owner: CurrentUser
+  request: Request, env: Env, owner: ProjectUser
 ): Promise<Response> {
   const body = await readJson<{
     csv?: unknown; consentConfirmed?: unknown; groupId?: unknown;
@@ -209,8 +209,8 @@ export async function handleImportRecipients(
   let groupId: string | null = null;
   if (typeof body.groupId === 'string' && body.groupId) {
     const group = await db
-      .prepare('SELECT Id FROM RecipientGroups WHERE Id = ? AND OwnerUserId = ?')
-      .bind(body.groupId, owner.id)
+      .prepare('SELECT Id FROM RecipientGroups WHERE Id = ? AND ProjectId = ?')
+      .bind(body.groupId, owner.projectId)
       .first();
     if (!group) return json({ message: 'Group not found.' }, 404);
     groupId = body.groupId;
@@ -263,10 +263,10 @@ export async function handleImportRecipients(
     const chunk = mobiles.slice(i, i + 50);
     const res = await db
       .prepare(
-        `SELECT Id, MobileE164 FROM Recipients WHERE OwnerUserId = ?
+        `SELECT Id, MobileE164 FROM Recipients WHERE ProjectId = ?
          AND MobileE164 IN (${chunk.map(() => '?').join(',')})`
       )
-      .bind(owner.id, ...chunk)
+      .bind(owner.projectId, ...chunk)
       .all<{ Id: string; MobileE164: string }>();
     res.results.forEach(r => existing.set(r.MobileE164, r.Id));
   }
@@ -296,24 +296,24 @@ export async function handleImportRecipients(
                  AnniversaryDate = COALESCE(?, AnniversaryDate),
                  OptInConfirmedAtUtc = COALESCE(OptInConfirmedAtUtc, ?),
                  UpdatedAtUtc = ?
-               WHERE Id = ? AND OwnerUserId = ?`
+               WHERE Id = ? AND ProjectId = ?`
             )
             .bind(value.name, value.email, value.dateOfBirth,
               hasLanguage ? value.preferredLanguage : null,
               value.gender, value.place, value.anniversaryDate,
-              now, now, id, owner.id)
+              now, now, id, owner.projectId)
         );
       } else {
         created++;
         statements.push(
           db
             .prepare(
-              `INSERT INTO Recipients (Id, OwnerUserId, Name, Email, MobileE164,
+              `INSERT INTO Recipients (Id, OwnerUserId, ProjectId, Name, Email, MobileE164,
                  DateOfBirth, PreferredLanguage, OptInConfirmedAtUtc,
                  Gender, Place, AnniversaryDate, CreatedAtUtc, UpdatedAtUtc)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
-            .bind(id, owner.id, value.name, value.email, value.mobileE164,
+            .bind(id, owner.id, owner.projectId, value.name, value.email, value.mobileE164,
               value.dateOfBirth, value.preferredLanguage, now,
               value.gender, value.place, value.anniversaryDate, now, now)
         );

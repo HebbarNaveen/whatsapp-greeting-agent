@@ -954,3 +954,22 @@ cd ../../cloudflare/api-worker && npx wrangler deploy
 ```
 
 Live URL: https://whatsapp-greeting-agent.naveenhebbar.com. Secrets `JWT_PRIVATE_KEY_BASE64` and `JWT_PUBLIC_KEY_BASE64` are set with `wrangler secret put`. The deployed Worker uses the same D1 database as local dev, and its 15-minute cron trigger is now live.
+
+### 7.7f WhatsApp connections, English fallback, branding
+
+- **Connections:** `Admin`/`SuperAdmin` get a **WhatsApp** tab. A SuperAdmin configures one *global* connection and can switch its availability for admins on/off. Each admin chooses **Shared (global)** or **My own** (their own Phone number ID, optional Business Account ID, access token). Credentials are verified against the WhatsApp Cloud API on save; tokens are AES-GCM encrypted in D1 with the `WHATSAPP_ENCRYPTION_KEY` Worker secret (32 random bytes, base64 - also in `.dev.vars` for local dev) and never returned by the API. Migration `0006_whatsapp_connections.sql`. `resolveSendingCredentials()` in `src/whatsapp/connections.ts` is what the future sender should call. **Sending itself is still not implemented.**
+- **English fallback:** recipients whose language the voice model cannot speak get the message generated in English (noted on the message) instead of being skipped.
+- **Branding:** new logo (`public/favicon.svg`, `components/Logo.tsx`); the "Development" tag is gone and `ENVIRONMENT` is `production`.
+- Local dev: the Vite `/api` proxy no longer strips the prefix - the Worker handles `/api/*` itself.
+
+### 7.7g Projects (multi-tenant workspaces)
+
+Everything is organised into **projects**, each fully isolated from the others.
+
+- **Super Admin** (the only account-wide role) creates projects, creates user accounts, adds people to projects and manages every project. Only a Super Admin can create users or reset passwords.
+- **Project roles:** `ADMIN` manages the project's recipients, groups, schedules, voice samples and WhatsApp connection; `USER` is read-only (every non-GET request is rejected with 403 before any handler runs).
+- **Isolation:** all data routes live under `/projects/:projectId/...` (recipients, groups, schedules, dashboard, whatsapp). Access is resolved per request in `src/projects/access.ts`; non-members and unknown projects both get 404 so projects can't be probed. Recipients, groups and plans carry `ProjectId`; plans can only target recipients/groups of their own project; mobile numbers and group names are unique *per project*. Inactive projects are hidden from members and skipped by the cron runner.
+- **WhatsApp:** each project chooses the shared (global) connection - if a Super Admin has made it available to projects - or its own. `resolveSendingCredentials(env, projectId)` is what the future sender should call.
+- **Migration `0008_projects.sql`** moved the pre-existing data into a "Default" project and converted former global Admins/Users into members of it (Admin -> ADMIN, User -> USER). There is no project delete (only deactivate) to avoid accidental data loss.
+- **UI:** a project switcher in the top bar; Super Admins also get Projects, Users and Global WhatsApp tabs.
+- **Not covered by tests in the repo:** the end-to-end role/isolation checks were run ad hoc against the live Worker and are not committed.

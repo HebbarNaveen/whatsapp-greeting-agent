@@ -13,11 +13,12 @@ import type {
 
 interface Props {
   planId: string | null;
+  readOnly?: boolean;
   onClose: () => void;
   onChanged: () => void;
 }
 
-export default function PlanDetail({ planId, onClose, onChanged }: Props) {
+export default function PlanDetail({ planId, readOnly = false, onClose, onChanged }: Props) {
   const [plan, setPlan] = useState<SchedulePlanDetail | null>(null);
   const [messages, setMessages] = useState<ScheduledMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -105,16 +106,18 @@ export default function PlanDetail({ planId, onClose, onChanged }: Props) {
               messages sound. Voice cloning needs a separate provider and is planned for later.
             </Alert>
 
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: 'center' }}>
-              <TextField size="small" label="Preview with name" value={sampleName}
-                onChange={e => setSampleName(e.target.value)} />
-              <Button variant="outlined" disabled={busy !== null || !plan}
-                onClick={() => void run('preview', async () => {
-                  play(await scheduleService.preview(planId!, sampleName));
-                })}>
-                {busy === 'preview' ? 'Generating…' : 'Preview voice'}
-              </Button>
-            </Stack>
+            {!readOnly && (
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: 'center' }}>
+                <TextField size="small" label="Preview with name" value={sampleName}
+                  onChange={e => setSampleName(e.target.value)} />
+                <Button variant="outlined" disabled={busy !== null || !plan}
+                  onClick={() => void run('preview', async () => {
+                    play(await scheduleService.preview(planId!, sampleName));
+                  })}>
+                  {busy === 'preview' ? 'Generating…' : 'Preview voice'}
+                </Button>
+              </Stack>
+            )}
 
             <Box sx={{ mt: 2 }}>
               {plan?.voiceSample ? (
@@ -124,14 +127,16 @@ export default function PlanDetail({ planId, onClose, onChanged }: Props) {
                     play(await scheduleService.voiceSample(planId!)))}>
                     Play sample
                   </Button>
-                  <Button size="small" color="error" onClick={() => void run('delete-sample', async () => {
-                    await scheduleService.deleteVoiceSample(planId!);
-                    await load(); onChanged();
-                  })}>
-                    Remove
-                  </Button>
+                  {!readOnly && (
+                    <Button size="small" color="error" onClick={() => void run('delete-sample', async () => {
+                      await scheduleService.deleteVoiceSample(planId!);
+                      await load(); onChanged();
+                    })}>
+                      Remove
+                    </Button>
+                  )}
                 </Stack>
-              ) : (
+              ) : readOnly ? null : (
                 <Stack spacing={1}>
                   <FormControlLabel
                     control={<Checkbox checked={consent} onChange={e => setConsent(e.target.checked)} />}
@@ -161,14 +166,16 @@ export default function PlanDetail({ planId, onClose, onChanged }: Props) {
               <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>Generated messages</Typography>
               <Stack direction="row" spacing={1}>
                 <Button size="small" onClick={() => void load()}>Refresh</Button>
-                <Button size="small" variant="outlined"
-                  disabled={busy !== null || plan?.status !== 'Active'}
-                  onClick={() => void run('run', async () => {
-                    setNotice(describe(await scheduleService.runNow(planId!)));
-                    await load();
-                  })}>
-                  {busy === 'run' ? 'Running…' : 'Run now'}
-                </Button>
+                {!readOnly && (
+                  <Button size="small" variant="outlined"
+                    disabled={busy !== null || plan?.status !== 'Active'}
+                    onClick={() => void run('run', async () => {
+                      setNotice(describe(await scheduleService.runNow(planId!)));
+                      await load();
+                    })}>
+                    {busy === 'run' ? 'Running…' : 'Run now'}
+                  </Button>
+                )}
               </Stack>
             </Stack>
             <Typography variant="caption" color="text.secondary">
@@ -210,16 +217,18 @@ export default function PlanDetail({ planId, onClose, onChanged }: Props) {
                         )}
                       </TableCell>
                       <TableCell align="right">
-                        <Button size="small" disabled={busy !== null || m.status === 'Generating'}
-                          onClick={() => void run(`rerun-${m.id}`, async () => {
-                            const r = await scheduleService.rerunMessage(planId!, m.id);
-                            setNotice(r.status === 'AudioReady'
-                              ? `Audio regenerated for ${m.recipient}.`
-                              : `Rerun for ${m.recipient}: ${r.status}${r.error ? ` (${r.error})` : ''}.`);
-                            await load();
-                          })}>
-                          {busy === `rerun-${m.id}` ? 'Rerunning…' : 'Rerun'}
-                        </Button>
+                        {!readOnly && (
+                          <Button size="small" disabled={busy !== null || m.status === 'Generating'}
+                            onClick={() => void run(`rerun-${m.id}`, async () => {
+                              const r = await scheduleService.rerunMessage(planId!, m.id);
+                              setNotice(r.status === 'AudioReady'
+                                ? `Audio regenerated for ${m.recipient}.`
+                                : `Rerun for ${m.recipient}: ${r.status}${r.error ? ` (${r.error})` : ''}.`);
+                              await load();
+                            })}>
+                            {busy === `rerun-${m.id}` ? 'Rerunning…' : 'Rerun'}
+                          </Button>
+                        )}
                         {m.hasAudio && (
                           <Button size="small" onClick={() => void run('audio', async () =>
                             play(await scheduleService.messageAudio(planId!, m.id)))}>

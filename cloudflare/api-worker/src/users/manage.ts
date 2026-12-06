@@ -9,47 +9,19 @@ interface Env {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Only Super Admins manage accounts; project access is granted per project. */
 export function isManager(user: CurrentUser): boolean {
-  return user.roles.some(r => ['SUPERADMIN', 'ADMIN'].includes(r.toUpperCase()));
-}
-
-function isSuper(user: CurrentUser): boolean {
   return user.roles.some(r => r.toUpperCase() === 'SUPERADMIN');
 }
 
-/** Roles the actor may assign to a newly added user. */
-function assignableRoles(actor: CurrentUser): string[] {
-  return isSuper(actor) ? ['SUPERADMIN', 'ADMIN', 'USER'] : ['USER'];
-}
+/** Account-wide roles. Admin/User standing lives on project membership. */
+const ASSIGNABLE_ROLES = ['SUPERADMIN', 'USER'];
 
-/** Returns the target user row if the actor may manage it. */
-async function findManagedUser(
-  db: D1Database,
-  actor: CurrentUser,
-  userId: string
-) {
-  const target = await db
+async function findManagedUser(db: D1Database, userId: string) {
+  return db
     .prepare('SELECT Id, Email, CreatedByUserId FROM Users WHERE Id = ?')
     .bind(userId)
     .first<{ Id: string; Email: string; CreatedByUserId: string | null }>();
-
-  if (!target) return null;
-  if (isSuper(actor)) return target;
-
-  // An Admin may only manage plain Users they added themselves. A user who
-  // was later promoted to Admin/SuperAdmin is out of reach (prevents account
-  // takeover through password reset).
-  if (target.CreatedByUserId !== actor.id) return null;
-
-  const roles = await db
-    .prepare(
-      `SELECT r.NameNormalized FROM UserRoles ur
-       INNER JOIN Roles r ON r.Id = ur.RoleId WHERE ur.UserId = ?`
-    )
-    .bind(userId)
-    .all<{ NameNormalized: string }>();
-
-  return roles.results.every(r => r.NameNormalized === 'USER') ? target : null;
 }
 
 export async function handleListUsers(
@@ -58,7 +30,6 @@ export async function handleListUsers(
   actor: CurrentUser
 ): Promise<Response> {
   const { page, pageSize, offset } = pagination(new URL(request.url));
-  const scoped = !isSuper(actor);
 
   const result = await env.whatsapp_greeting_agent_db
     .prepare(
@@ -66,11 +37,10 @@ export async function handleListUsers(
               u.LastLoginAtUtc, u.CreatedAtUtc, u.CreatedByUserId,
               c.DisplayName AS CreatedByName
        FROM Users u LEFT JOIN Users c ON c.Id = u.CreatedByUserId
-       ${scoped ? 'WHERE u.CreatedByUserId = ?' : ''}
        ORDER BY u.CreatedAtUtc DESC, u.Id
        LIMIT ? OFFSET ?`
     )
-    .bind(...(scoped ? [actor.id] : []), pageSize + 1, offset)
+    .bind(pageSize + 1, offset)
     .all<{
       Id: string; Email: string; DisplayName: string; IsActive: number;
       MustChangePassword: number; LastLoginAtUtc: string | null;
@@ -80,6 +50,7 @@ export async function handleListUsers(
 
   const rows = result.results.slice(0, pageSize);
   const roleMap = new Map<string, string[]>();
+  const projectMap = new Map<string, { projectId: string; name: string; role: string }[]>();
 
   if (rows.length > 0) {
     const roleRows = await env.whatsapp_greeting_agent_db
@@ -95,6 +66,22 @@ export async function handleListUsers(
     for (const r of roleRows.results) {
       roleMap.set(r.UserId, [...(roleMap.get(r.UserId) ?? []), r.Name]);
     }
+
+    const memberships = await env.whatsapp_greeting_agent_db
+      .prepare(
+        `SELECT m.UserId, m.ProjectId, m.Role, p.Name FROM ProjectMembers m
+         INNER JOIN Projects p ON p.Id = m.ProjectId
+         WHERE m.UserId IN (${rows.map(() => '?').join(',')}) ORDER BY p.Name`
+      )
+      .bind(...rows.map(r => r.Id))
+      .all<{ UserId: string; ProjectId: string; Role: string; Name: string }>();
+
+    for (const m of memberships.results) {
+      projectMap.set(m.UserId, [
+        ...(projectMap.get(m.UserId) ?? []),
+        { projectId: m.ProjectId, name: m.Name, role: m.Role },
+      ]);
+    }
   }
 
   return json({
@@ -108,6 +95,7 @@ export async function handleListUsers(
       createdAtUtc: r.CreatedAtUtc,
       createdBy: r.CreatedByName,
       roles: roleMap.get(r.Id) ?? [],
+      projects: projectMap.get(r.Id) ?? [],
     })),
     pagination: { page, pageSize, hasMore: result.results.length > pageSize },
   });
@@ -120,6 +108,7 @@ export async function handleCreateUser(
 ): Promise<Response> {
   const body = await readJson<{
     email?: unknown; displayName?: unknown; role?: unknown;
+    projectId?: unknown; projectRole?: unknown;
   }>(request);
 
   if (
@@ -140,11 +129,27 @@ export async function handleCreateUser(
   const roleName = (typeof body.role === 'string' ? body.role : 'User')
     .trim().toUpperCase();
 
-  if (!assignableRoles(actor).includes(roleName)) {
-    return json({ message: 'You cannot assign that role.' }, 403);
+  if (!ASSIGNABLE_ROLES.includes(roleName)) {
+    return json({ message: 'Role must be SuperAdmin or User.' }, 400);
   }
 
   const db = env.whatsapp_greeting_agent_db;
+
+  // Optionally place the new user straight into a project.
+  let membership: { projectId: string; role: 'ADMIN' | 'USER' } | null = null;
+  if (body.projectId !== undefined && body.projectId !== null && body.projectId !== '') {
+    if (roleName === 'SUPERADMIN') {
+      return json({ message: 'Super Admins already have access to every project.' }, 400);
+    }
+    if (typeof body.projectId !== 'string' ||
+        (body.projectRole !== 'ADMIN' && body.projectRole !== 'USER')) {
+      return json({ message: 'projectRole (ADMIN or USER) is required with a project.' }, 400);
+    }
+    const project = await db.prepare('SELECT 1 AS x FROM Projects WHERE Id = ?')
+      .bind(body.projectId).first();
+    if (!project) return json({ message: 'Project not found.' }, 404);
+    membership = { projectId: body.projectId, role: body.projectRole };
+  }
   const role = await db
     .prepare('SELECT Id, Name FROM Roles WHERE NameNormalized = ?')
     .bind(roleName)
@@ -185,8 +190,16 @@ export async function handleCreateUser(
           'INSERT INTO UserRoles (UserId, RoleId, AssignedAtUtc) VALUES (?, ?, ?)'
         )
         .bind(id, role.Id, now),
+      ...(membership
+        ? [db
+            .prepare(
+              `INSERT INTO ProjectMembers (ProjectId, UserId, Role, AddedByUserId, AddedAtUtc)
+               VALUES (?, ?, ?, ?, ?)`
+            )
+            .bind(membership.projectId, id, membership.role, actor.id, now)]
+        : []),
       audit(db, request, actor.id, 'USER_CREATED', 'User', id,
-        { email: emailNormalized, role: role.Name }),
+        { email: emailNormalized, role: role.Name, project: membership }),
     ]);
   } catch {
     return json({ message: 'A user with this email already exists.' }, 409);
@@ -212,7 +225,7 @@ export async function handleResetPassword(
     return json({ message: 'Use change password for your own account.' }, 400);
   }
 
-  const target = await findManagedUser(db, actor, userId);
+  const target = await findManagedUser(db, userId);
   if (!target) return json({ message: 'User not found.' }, 404);
 
   const password = generatePassword();
@@ -250,7 +263,7 @@ export async function handleSetActive(
   }
 
   const db = env.whatsapp_greeting_agent_db;
-  const target = await findManagedUser(db, actor, userId);
+  const target = await findManagedUser(db, userId);
   if (!target) return json({ message: 'User not found.' }, 404);
 
   const now = new Date().toISOString();
@@ -281,10 +294,7 @@ export async function handleUpdateUser(
   const db = env.whatsapp_greeting_agent_db;
   const isSelf = userId === actor.id;
 
-  const target = isSelf
-    ? await db.prepare('SELECT Id, Email, CreatedByUserId FROM Users WHERE Id = ?')
-        .bind(userId).first<{ Id: string; Email: string; CreatedByUserId: string | null }>()
-    : await findManagedUser(db, actor, userId);
+  const target = await findManagedUser(db, userId);
 
   if (!target) return json({ message: 'User not found.' }, 404);
 
@@ -312,14 +322,15 @@ export async function handleUpdateUser(
   let newRoleName: string | null = null;
   if (body.role !== undefined) {
     if (typeof body.role !== 'string') return json({ message: 'Invalid role.' }, 400);
-    if (!isSuper(actor)) return json({ message: 'Only a Super Admin can change roles.' }, 403);
     if (isSelf) return json({ message: 'You cannot change your own role.' }, 400);
 
     const role = await db
       .prepare('SELECT Id, Name FROM Roles WHERE NameNormalized = ?')
       .bind(body.role.trim().toUpperCase())
       .first<{ Id: string; Name: string }>();
-    if (!role) return json({ message: 'Unknown role.' }, 400);
+    if (!role || !ASSIGNABLE_ROLES.includes(body.role.trim().toUpperCase())) {
+      return json({ message: 'Role must be SuperAdmin or User.' }, 400);
+    }
 
     newRoleName = role.Name;
     statements.push(

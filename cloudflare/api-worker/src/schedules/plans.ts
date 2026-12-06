@@ -1,4 +1,4 @@
-import type { CurrentUser } from '../auth/me';
+import type { ProjectUser } from '../projects/access';
 import { audit, json, noContent, readJson } from '../lib/http';
 import { deleteMedia, getMedia, putMedia } from '../media/store';
 import { rerunMessage, runPlan, type RunnerEnv } from './runner';
@@ -13,12 +13,12 @@ const SAMPLE_TYPES = [
 ];
 
 interface PlanRow {
-  Id: string; OwnerUserId: string; Name: string;
+  Id: string; OwnerUserId: string; ProjectId: string; Name: string;
   PlanType: 'BIRTHDAY' | 'ANNIVERSARY' | 'BROADCAST'; MessageText: string;
   SendTimeLocal: string; Timezone: string; BroadcastDate: string | null;
   StockVoice: string; Status: string; VoiceSampleMediaId: string | null;
   VoiceSampleFileName: string | null; VoiceConsentAtUtc: string | null;
-  CreatedAtUtc: string; UpdatedAtUtc: string;
+  CreatedAtUtc: string; UpdatedAtUtc: string; CreatedByName?: string | null;
 }
 
 const toDto = (p: PlanRow) => ({
@@ -35,12 +35,16 @@ const toDto = (p: PlanRow) => ({
     ? { fileName: p.VoiceSampleFileName, consentAtUtc: p.VoiceConsentAtUtc }
     : null,
   createdAtUtc: p.CreatedAtUtc,
+  createdBy: p.CreatedByName ?? null,
 });
 
-async function getPlan(env: Env, owner: CurrentUser, id: string) {
+async function getPlan(env: Env, owner: ProjectUser, id: string) {
   return env.whatsapp_greeting_agent_db
-    .prepare('SELECT * FROM SchedulePlans WHERE Id = ? AND OwnerUserId = ?')
-    .bind(id, owner.id)
+    .prepare(
+      `SELECT p.*, u.DisplayName AS CreatedByName FROM SchedulePlans p
+       LEFT JOIN Users u ON u.Id = p.OwnerUserId WHERE p.Id = ? AND p.ProjectId = ?`
+    )
+    .bind(id, owner.projectId)
     .first<PlanRow>();
 }
 
@@ -59,7 +63,7 @@ interface PlanInput {
   targets?: unknown;
 }
 
-async function validatePlan(env: Env, owner: CurrentUser, b: PlanInput) {
+async function validatePlan(env: Env, owner: ProjectUser, b: PlanInput) {
   const name = typeof b.name === 'string' ? b.name.trim() : '';
   if (!name || name.length > 100) return { error: 'Name is required (max 100 characters).' };
 
@@ -105,17 +109,17 @@ async function validatePlan(env: Env, owner: CurrentUser, b: PlanInput) {
     targets.push({ type: t.type, id: t.id });
   }
 
-  // Every target must belong to the caller.
+  // Every target must exist.
   const db = env.whatsapp_greeting_agent_db;
   for (const [type, table] of [['RECIPIENT', 'Recipients'], ['GROUP', 'RecipientGroups']] as const) {
     const ids = [...new Set(targets.filter(t => t.type === type).map(t => t.id))];
     if (ids.length === 0) continue;
     const found = await db
       .prepare(
-        `SELECT COUNT(*) AS n FROM ${table} WHERE OwnerUserId = ?
+        `SELECT COUNT(*) AS n FROM ${table} WHERE ProjectId = ?
          AND Id IN (${ids.map(() => '?').join(',')})`
       )
-      .bind(owner.id, ...ids)
+      .bind(owner.projectId, ...ids)
       .first<{ n: number }>();
     if (found?.n !== ids.length) return { error: 'One or more targets were not found.' };
   }
@@ -138,15 +142,19 @@ function targetStatements(db: D1Database, planId: string,
   );
 }
 
-export async function handleListPlans(_r: Request, env: Env, owner: CurrentUser) {
+export async function handleListPlans(_r: Request, env: Env, owner: ProjectUser) {
   const result = await env.whatsapp_greeting_agent_db
-    .prepare('SELECT * FROM SchedulePlans WHERE OwnerUserId = ? ORDER BY CreatedAtUtc DESC LIMIT 200')
-    .bind(owner.id)
+    .prepare(
+      `SELECT p.*, u.DisplayName AS CreatedByName FROM SchedulePlans p
+       LEFT JOIN Users u ON u.Id = p.OwnerUserId WHERE p.ProjectId = ?
+       ORDER BY p.CreatedAtUtc DESC LIMIT 200`
+    )
+    .bind(owner.projectId)
     .all<PlanRow>();
   return json({ plans: result.results.map(toDto) });
 }
 
-export async function handleGetPlan(_r: Request, env: Env, owner: CurrentUser, id: string) {
+export async function handleGetPlan(_r: Request, env: Env, owner: ProjectUser, id: string) {
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
 
@@ -170,7 +178,7 @@ export async function handleGetPlan(_r: Request, env: Env, owner: CurrentUser, i
   });
 }
 
-export async function handleCreatePlan(request: Request, env: Env, owner: CurrentUser) {
+export async function handleCreatePlan(request: Request, env: Env, owner: ProjectUser) {
   const body = await readJson<PlanInput>(request);
   if (!body) return json({ message: 'Invalid request body.' }, 400);
 
@@ -184,12 +192,12 @@ export async function handleCreatePlan(request: Request, env: Env, owner: Curren
   await db.batch([
     db
       .prepare(
-        `INSERT INTO SchedulePlans (Id, OwnerUserId, Name, PlanType, MessageText,
+        `INSERT INTO SchedulePlans (Id, OwnerUserId, ProjectId, Name, PlanType, MessageText,
            SendTimeLocal, Timezone, BroadcastDate, StockVoice, Status,
            CreatedAtUtc, UpdatedAtUtc)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', ?, ?)`
       )
-      .bind(id, owner.id, value.name, value.planType, value.messageText,
+      .bind(id, owner.id, owner.projectId, value.name, value.planType, value.messageText,
         value.sendTime, value.timezone, value.broadcastDate, value.stockVoice, now, now),
     ...targetStatements(db, id, value.targets),
     audit(db, request, owner.id, 'PLAN_CREATED', 'SchedulePlan', id),
@@ -199,7 +207,7 @@ export async function handleCreatePlan(request: Request, env: Env, owner: Curren
 }
 
 export async function handleUpdatePlan(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
@@ -218,11 +226,11 @@ export async function handleUpdatePlan(
         `UPDATE SchedulePlans SET Name = ?, PlanType = ?, MessageText = ?,
            SendTimeLocal = ?, Timezone = ?, BroadcastDate = ?, StockVoice = ?,
            UpdatedAtUtc = ?
-         WHERE Id = ? AND OwnerUserId = ?`
+         WHERE Id = ?`
       )
       .bind(value.name, value.planType, value.messageText, value.sendTime,
         value.timezone, value.broadcastDate, value.stockVoice,
-        new Date().toISOString(), id, owner.id),
+        new Date().toISOString(), id),
     db.prepare('DELETE FROM SchedulePlanTargets WHERE PlanId = ?').bind(id),
     ...targetStatements(db, id, value.targets),
     audit(db, request, owner.id, 'PLAN_UPDATED', 'SchedulePlan', id),
@@ -232,7 +240,7 @@ export async function handleUpdatePlan(
 }
 
 export async function handleDeletePlan(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
@@ -248,14 +256,14 @@ export async function handleDeletePlan(
     .all<{ AudioMediaId: string }>();
 
   for (const a of audio.results) {
-    await deleteMedia(env, owner.id, 'generated-audio', a.AudioMediaId);
+    await deleteMedia(env, plan.OwnerUserId, 'generated-audio', a.AudioMediaId);
   }
   if (plan.VoiceSampleMediaId) {
-    await deleteMedia(env, owner.id, 'voice-sample', plan.VoiceSampleMediaId);
+    await deleteMedia(env, plan.OwnerUserId, 'voice-sample', plan.VoiceSampleMediaId);
   }
 
   await db.batch([
-    db.prepare('DELETE FROM SchedulePlans WHERE Id = ? AND OwnerUserId = ?').bind(id, owner.id),
+    db.prepare('DELETE FROM SchedulePlans WHERE Id = ?').bind(id),
     audit(db, request, owner.id, 'PLAN_DELETED', 'SchedulePlan', id),
   ]);
 
@@ -263,7 +271,7 @@ export async function handleDeletePlan(
 }
 
 export async function handleSetPlanStatus(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const body = await readJson<{ status?: unknown }>(request);
   if (body?.status !== 'Active' && body?.status !== 'Paused') {
@@ -287,8 +295,8 @@ export async function handleSetPlanStatus(
 
   await db.batch([
     db
-      .prepare('UPDATE SchedulePlans SET Status = ?, UpdatedAtUtc = ? WHERE Id = ? AND OwnerUserId = ?')
-      .bind(body.status, new Date().toISOString(), id, owner.id),
+      .prepare('UPDATE SchedulePlans SET Status = ?, UpdatedAtUtc = ? WHERE Id = ?')
+      .bind(body.status, new Date().toISOString(), id),
     audit(db, request, owner.id, `PLAN_${body.status.toUpperCase()}`, 'SchedulePlan', id),
   ]);
 
@@ -298,7 +306,7 @@ export async function handleSetPlanStatus(
 // ---- Voice sample ---------------------------------------------------------
 
 export async function handleUploadVoiceSample(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
@@ -332,34 +340,34 @@ export async function handleUploadVoiceSample(
   } catch { /* keep default */ }
 
   const db = env.whatsapp_greeting_agent_db;
-  const mediaId = await putMedia(env, owner.id, 'voice-sample', contentType, bytes);
+  const mediaId = await putMedia(env, plan.OwnerUserId, 'voice-sample', contentType, bytes);
   const now = new Date().toISOString();
 
   await db.batch([
     db
       .prepare(
         `UPDATE SchedulePlans SET VoiceSampleMediaId = ?, VoiceSampleFileName = ?,
-           VoiceConsentAtUtc = ?, UpdatedAtUtc = ? WHERE Id = ? AND OwnerUserId = ?`
+           VoiceConsentAtUtc = ?, UpdatedAtUtc = ? WHERE Id = ?`
       )
-      .bind(mediaId, fileName, now, now, id, owner.id),
+      .bind(mediaId, fileName, now, now, id),
     audit(db, request, owner.id, 'VOICE_SAMPLE_UPLOADED', 'SchedulePlan', id,
       { sizeBytes: bytes.length }),
   ]);
 
   if (plan.VoiceSampleMediaId) {
-    await deleteMedia(env, owner.id, 'voice-sample', plan.VoiceSampleMediaId);
+    await deleteMedia(env, plan.OwnerUserId, 'voice-sample', plan.VoiceSampleMediaId);
   }
 
   return json({ fileName, consentAtUtc: now }, 201);
 }
 
 export async function handleGetVoiceSample(
-  _r: Request, env: Env, owner: CurrentUser, id: string
+  _r: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const plan = await getPlan(env, owner, id);
   if (!plan?.VoiceSampleMediaId) return json({ message: 'No voice sample.' }, 404);
 
-  const media = await getMedia(env, owner.id, 'voice-sample', plan.VoiceSampleMediaId);
+  const media = await getMedia(env, plan.OwnerUserId, 'voice-sample', plan.VoiceSampleMediaId);
   if (!media) return json({ message: 'No voice sample.' }, 404);
 
   return new Response(media.bytes, {
@@ -368,7 +376,7 @@ export async function handleGetVoiceSample(
 }
 
 export async function handleDeleteVoiceSample(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
@@ -376,16 +384,16 @@ export async function handleDeleteVoiceSample(
   const db = env.whatsapp_greeting_agent_db;
 
   if (plan.VoiceSampleMediaId) {
-    await deleteMedia(env, owner.id, 'voice-sample', plan.VoiceSampleMediaId);
+    await deleteMedia(env, plan.OwnerUserId, 'voice-sample', plan.VoiceSampleMediaId);
   }
 
   await db.batch([
     db
       .prepare(
         `UPDATE SchedulePlans SET VoiceSampleMediaId = NULL, VoiceSampleFileName = NULL,
-           VoiceConsentAtUtc = NULL, UpdatedAtUtc = ? WHERE Id = ? AND OwnerUserId = ?`
+           VoiceConsentAtUtc = NULL, UpdatedAtUtc = ? WHERE Id = ?`
       )
-      .bind(new Date().toISOString(), id, owner.id),
+      .bind(new Date().toISOString(), id),
     audit(db, request, owner.id, 'VOICE_SAMPLE_DELETED', 'SchedulePlan', id),
   ]);
 
@@ -395,7 +403,7 @@ export async function handleDeleteVoiceSample(
 // ---- Preview, run, messages ----------------------------------------------
 
 export async function handlePreview(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
@@ -416,7 +424,7 @@ export async function handlePreview(
 }
 
 export async function handleRunNow(
-  request: Request, env: Env, owner: CurrentUser, id: string
+  request: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
@@ -433,7 +441,7 @@ export async function handleRunNow(
 }
 
 export async function handleListMessages(
-  _r: Request, env: Env, owner: CurrentUser, id: string
+  _r: Request, env: Env, owner: ProjectUser, id: string
 ) {
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
@@ -443,10 +451,10 @@ export async function handleListMessages(
       `SELECT m.Id, m.ForDate, m.RenderedText, m.Status, m.Error,
               m.AudioMediaId IS NOT NULL AS HasAudio, r.Name
        FROM ScheduledMessages m INNER JOIN Recipients r ON r.Id = m.RecipientId
-       WHERE m.PlanId = ? AND m.OwnerUserId = ?
+       WHERE m.PlanId = ?
        ORDER BY m.CreatedAtUtc DESC LIMIT 100`
     )
-    .bind(id, owner.id)
+    .bind(id)
     .all<{
       Id: string; ForDate: string; RenderedText: string; Status: string;
       Error: string | null; HasAudio: number; Name: string;
@@ -461,18 +469,20 @@ export async function handleListMessages(
 }
 
 export async function handleMessageAudio(
-  _r: Request, env: Env, owner: CurrentUser, planId: string, messageId: string
+  _r: Request, env: Env, owner: ProjectUser, planId: string, messageId: string
 ) {
   const row = await env.whatsapp_greeting_agent_db
     .prepare(
-      'SELECT AudioMediaId FROM ScheduledMessages WHERE Id = ? AND PlanId = ? AND OwnerUserId = ?'
+      `SELECT m.AudioMediaId, p.OwnerUserId
+       FROM ScheduledMessages m INNER JOIN SchedulePlans p ON p.Id = m.PlanId
+       WHERE m.Id = ? AND m.PlanId = ? AND p.ProjectId = ?`
     )
-    .bind(messageId, planId, owner.id)
-    .first<{ AudioMediaId: string | null }>();
+    .bind(messageId, planId, owner.projectId)
+    .first<{ AudioMediaId: string | null; OwnerUserId: string }>();
 
   if (!row?.AudioMediaId) return json({ message: 'Audio not found.' }, 404);
 
-  const media = await getMedia(env, owner.id, 'generated-audio', row.AudioMediaId);
+  const media = await getMedia(env, row.OwnerUserId, 'generated-audio', row.AudioMediaId);
   if (!media) return json({ message: 'Audio not found.' }, 404);
 
   return new Response(media.bytes, {
@@ -481,7 +491,7 @@ export async function handleMessageAudio(
 }
 
 export async function handleRerunMessage(
-  request: Request, env: Env, owner: CurrentUser, planId: string, messageId: string
+  request: Request, env: Env, owner: ProjectUser, planId: string, messageId: string
 ) {
   const plan = await getPlan(env, owner, planId);
   if (!plan) return json({ message: 'Plan not found.' }, 404);

@@ -1,4 +1,4 @@
-import { api } from './api';
+import { projectApi as api } from './projectApi';
 import type {
   ImportResult,
   RecipientInput,

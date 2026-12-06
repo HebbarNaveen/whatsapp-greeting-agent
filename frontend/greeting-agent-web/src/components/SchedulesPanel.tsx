@@ -10,7 +10,7 @@ import type { SchedulePlan } from '../models/schedules';
 import PlanEditor from './PlanEditor';
 import PlanDetail from './PlanDetail';
 
-export default function SchedulesPanel() {
+export default function SchedulesPanel({ readOnly = false }: { readOnly?: boolean }) {
   const [plans, setPlans] = useState<SchedulePlan[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -43,10 +43,12 @@ export default function SchedulesPanel() {
             Audio is generated automatically; WhatsApp sending is not connected yet.
           </Typography>
         </Box>
-        <Button variant="contained" sx={{ alignSelf: 'flex-start' }}
-          onClick={() => { setEditingId(null); setEditorOpen(true); }}>
-          New plan
-        </Button>
+        {!readOnly && (
+          <Button variant="contained" sx={{ alignSelf: 'flex-start' }}
+            onClick={() => { setEditingId(null); setEditorOpen(true); }}>
+            New plan
+          </Button>
+        )}
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
@@ -59,12 +61,13 @@ export default function SchedulesPanel() {
               <TableCell>Type</TableCell>
               <TableCell>When</TableCell>
               <TableCell>Status</TableCell>
+              <TableCell>Created by</TableCell>
               <TableCell />
             </TableRow>
           </TableHead>
           <TableBody>
             {plans.length === 0 && (
-              <TableRow><TableCell colSpan={5} align="center">No plans yet.</TableCell></TableRow>
+              <TableRow><TableCell colSpan={6} align="center">No plans yet.</TableCell></TableRow>
             )}
             {plans.map(p => (
               <TableRow key={p.id} hover>
@@ -83,23 +86,28 @@ export default function SchedulesPanel() {
                   <Chip size="small" label={p.status}
                     color={p.status === 'Active' ? 'success' : p.status === 'Paused' ? 'warning' : 'default'} />
                 </TableCell>
+                <TableCell>{p.createdBy ?? '—'}</TableCell>
                 <TableCell align="right">
                   <Button size="small" onClick={() => setDetailId(p.id)}>Open</Button>
-                  <Button size="small" onClick={() => { setEditingId(p.id); setEditorOpen(true); }}>Edit</Button>
-                  <Button size="small"
-                    onClick={() => void act(
-                      () => scheduleService.setStatus(p.id, p.status === 'Active' ? 'Paused' : 'Active'),
-                      'Unable to change status.')}>
-                    {p.status === 'Active' ? 'Pause' : 'Activate'}
-                  </Button>
-                  <Button size="small" color="error"
-                    onClick={() => {
-                      if (window.confirm(`Delete plan "${p.name}" and its generated audio?`)) {
-                        void act(() => scheduleService.remove(p.id), 'Unable to delete plan.');
-                      }
-                    }}>
-                    Delete
-                  </Button>
+                  {!readOnly && (
+                    <>
+                      <Button size="small" onClick={() => { setEditingId(p.id); setEditorOpen(true); }}>Edit</Button>
+                      <Button size="small"
+                        onClick={() => void act(
+                          () => scheduleService.setStatus(p.id, p.status === 'Active' ? 'Paused' : 'Active'),
+                          'Unable to change status.')}>
+                        {p.status === 'Active' ? 'Pause' : 'Activate'}
+                      </Button>
+                      <Button size="small" color="error"
+                        onClick={() => {
+                          if (window.confirm(`Delete plan "${p.name}" and its generated audio?`)) {
+                            void act(() => scheduleService.remove(p.id), 'Unable to delete plan.');
+                          }
+                        }}>
+                        Delete
+                      </Button>
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
@@ -110,7 +118,7 @@ export default function SchedulesPanel() {
       <PlanEditor open={editorOpen} planId={editingId}
         onClose={() => setEditorOpen(false)}
         onSaved={() => { setEditorOpen(false); void load(); }} />
-      <PlanDetail planId={detailId} onClose={() => setDetailId(null)} onChanged={() => void load()} />
+      <PlanDetail readOnly={readOnly} planId={detailId} onClose={() => setDetailId(null)} onChanged={() => void load()} />
     </Box>
   );
 }

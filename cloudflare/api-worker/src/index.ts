@@ -24,6 +24,17 @@ import {
 } from './schedules/plans';
 import { runDuePlans } from './schedules/runner';
 import { handleDashboardSummary } from './dashboard/summary';
+import {
+  handleGetGlobal, handleGetProjectSettings, handleRemoveGlobal, handleRemoveOwn,
+  handleSaveGlobal, handleSaveOwn, handleSetGlobalAvailability, handleSetMode,
+  handleTestGlobal, handleTestOwn,
+} from './whatsapp/connections';
+import { resolveProjectAccess, type ProjectUser } from './projects/access';
+import {
+  handleAddMember, handleCreateProject, handleListMembers, handleListProjects,
+  handleRemoveMember as handleRemoveProjectMember, handleSetProjectActive,
+  handleUpdateMember, handleUpdateProject,
+} from './projects/projects';
 import { json } from './lib/http';
 
 export interface Env {
@@ -36,57 +47,36 @@ export interface Env {
   AI: Ai;
   /** Optional R2 bucket; D1 is used for media when not bound. */
   MEDIA?: R2Bucket;
+  /** Base64 32-byte key used to encrypt stored WhatsApp access tokens. */
+  WHATSAPP_ENCRYPTION_KEY?: string;
 }
 
 const ID = '([0-9a-fA-F-]{36})';
 const route = (path: string, pattern: string) =>
   new RegExp(`^${pattern}$`).exec(path);
 
-async function handleAuthenticated(
+/** Routes inside one project. `path` has the /projects/:id prefix removed. */
+async function handleProjectRoutes(
   request: Request,
   env: Env,
   path: string,
-  user: CurrentUser
+  user: ProjectUser
 ): Promise<Response | null> {
   const method = request.method;
   let m: RegExpExecArray | null;
-
-  if (path === '/auth/change-password' && method === 'POST') {
-    return handleChangePassword(request, env, user);
-  }
-
-  // Users with a temporary password must change it before anything else.
-  if (user.mustChangePassword) {
-    return json(
-      { code: 'PASSWORD_CHANGE_REQUIRED', message: 'You must change your temporary password.' },
-      403
-    );
-  }
-
-  // ---- User management (Admin / SuperAdmin) ----
-  if (path.startsWith('/admin/users')) {
-    if (!isManager(user)) {
-      return json({ message: 'Forbidden: Admin role required.' }, 403);
-    }
-    if (path === '/admin/users' && method === 'GET') return handleListUsers(request, env, user);
-    if (path === '/admin/users' && method === 'POST') return handleCreateUser(request, env, user);
-    if ((m = route(path, `/admin/users/${ID}`)) && method === 'PUT') {
-      return handleUpdateUser(request, env, user, m[1]);
-    }
-    if ((m = route(path, `/admin/users/${ID}/reset-password`)) && method === 'POST') {
-      return handleResetPassword(request, env, user, m[1]);
-    }
-    if ((m = route(path, `/admin/users/${ID}/active`)) && method === 'POST') {
-      return handleSetActive(request, env, user, m[1]);
-    }
-    return null;
-  }
 
   if (path === '/dashboard/summary' && method === 'GET') {
     return handleDashboardSummary(request, env, user);
   }
 
-  // ---- Recipients (owner-scoped) ----
+  // ---- WhatsApp connection for this project ----
+  if (path === '/whatsapp/settings' && method === 'GET') return handleGetProjectSettings(request, env, user);
+  if (path === '/whatsapp/mode' && method === 'PUT') return handleSetMode(request, env, user);
+  if (path === '/whatsapp/own' && method === 'PUT') return handleSaveOwn(request, env, user);
+  if (path === '/whatsapp/own' && method === 'DELETE') return handleRemoveOwn(request, env, user);
+  if (path === '/whatsapp/own/test' && method === 'POST') return handleTestOwn(request, env, user);
+
+  // ---- Recipients ----
   if (path === '/recipients' && method === 'GET') return handleListRecipients(request, env, user);
   if (path === '/recipients' && method === 'POST') return handleCreateRecipient(request, env, user);
   if (path === '/recipients/import' && method === 'POST') return handleImportRecipients(request, env, user);
@@ -97,7 +87,7 @@ async function handleAuthenticated(
     return handleDeleteRecipient(request, env, user, m[1]);
   }
 
-  // ---- Groups (owner-scoped) ----
+  // ---- Groups ----
   if (path === '/groups' && method === 'GET') return handleListGroups(request, env, user);
   if (path === '/groups' && method === 'POST') return handleCreateGroup(request, env, user);
   if ((m = route(path, `/groups/${ID}`)) && method === 'DELETE') {
@@ -110,7 +100,7 @@ async function handleAuthenticated(
     return handleRemoveMember(request, env, user, m[1], m[2]);
   }
 
-  // ---- Schedule plans (owner-scoped) ----
+  // ---- Schedule plans ----
   if (path === '/schedules' && method === 'GET') return handleListPlans(request, env, user);
   if (path === '/schedules' && method === 'POST') return handleCreatePlan(request, env, user);
 
@@ -141,6 +131,89 @@ async function handleAuthenticated(
   }
   if ((m = route(path, `/schedules/${ID}/messages/${ID}/audio`)) && method === 'GET') {
     return handleMessageAudio(request, env, user, m[1], m[2]);
+  }
+
+  return null;
+}
+
+async function handleAuthenticated(
+  request: Request,
+  env: Env,
+  path: string,
+  user: CurrentUser
+): Promise<Response | null> {
+  const method = request.method;
+  let m: RegExpExecArray | null;
+
+  if (path === '/auth/change-password' && method === 'POST') {
+    return handleChangePassword(request, env, user);
+  }
+
+  // Users with a temporary password must change it before anything else.
+  if (user.mustChangePassword) {
+    return json(
+      { code: 'PASSWORD_CHANGE_REQUIRED', message: 'You must change your temporary password.' },
+      403
+    );
+  }
+
+  // ---- Account management (SuperAdmin) ----
+  if (path.startsWith('/admin/users')) {
+    if (!isManager(user)) {
+      return json({ message: 'Forbidden: SuperAdmin role required.' }, 403);
+    }
+    if (path === '/admin/users' && method === 'GET') return handleListUsers(request, env, user);
+    if (path === '/admin/users' && method === 'POST') return handleCreateUser(request, env, user);
+    if ((m = route(path, `/admin/users/${ID}`)) && method === 'PUT') {
+      return handleUpdateUser(request, env, user, m[1]);
+    }
+    if ((m = route(path, `/admin/users/${ID}/reset-password`)) && method === 'POST') {
+      return handleResetPassword(request, env, user, m[1]);
+    }
+    if ((m = route(path, `/admin/users/${ID}/active`)) && method === 'POST') {
+      return handleSetActive(request, env, user, m[1]);
+    }
+    return null;
+  }
+
+  // ---- Global WhatsApp connection (SuperAdmin) ----
+  if (path === '/whatsapp/global' && method === 'GET') return handleGetGlobal(request, env, user);
+  if (path === '/whatsapp/global' && method === 'PUT') return handleSaveGlobal(request, env, user);
+  if (path === '/whatsapp/global' && method === 'DELETE') return handleRemoveGlobal(request, env, user);
+  if (path === '/whatsapp/global/test' && method === 'POST') return handleTestGlobal(request, env, user);
+  if (path === '/whatsapp/global/availability' && method === 'PUT') {
+    return handleSetGlobalAvailability(request, env, user);
+  }
+
+  // ---- Projects ----
+  if (path === '/projects' && method === 'GET') return handleListProjects(request, env, user);
+  if (path === '/projects' && method === 'POST') return handleCreateProject(request, env, user);
+  if ((m = route(path, `/projects/${ID}`)) && method === 'PUT') {
+    return handleUpdateProject(request, env, user, m[1]);
+  }
+  if ((m = route(path, `/projects/${ID}/active`)) && method === 'POST') {
+    return handleSetProjectActive(request, env, user, m[1]);
+  }
+  if ((m = route(path, `/projects/${ID}/members`))) {
+    if (method === 'GET') return handleListMembers(request, env, user, m[1]);
+    if (method === 'POST') return handleAddMember(request, env, user, m[1]);
+  }
+  if ((m = route(path, `/projects/${ID}/members/${ID}`))) {
+    if (method === 'PUT') return handleUpdateMember(request, env, user, m[1], m[2]);
+    if (method === 'DELETE') return handleRemoveProjectMember(request, env, user, m[1], m[2]);
+  }
+
+  // ---- Everything inside a project: /projects/:id/<resource> ----
+  if ((m = /^\/projects\/([0-9a-fA-F-]{36})(\/.*)$/.exec(path))) {
+    const access = await resolveProjectAccess(env, user, m[1]);
+    // Unknown project and "not a member" look identical, so projects can't be probed.
+    if (!access) return json({ message: 'Project not found.' }, 404);
+
+    // Read-only members (role USER) can only read.
+    if (method !== 'GET' && !access.canEdit) {
+      return json({ message: 'You have read-only access to this project.' }, 403);
+    }
+    return handleProjectRoutes(request, env, m[2], access);
   }
 
   return null;

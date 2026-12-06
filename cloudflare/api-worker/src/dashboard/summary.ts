@@ -1,4 +1,4 @@
-import type { CurrentUser } from '../auth/me';
+import type { ProjectUser } from '../projects/access';
 import { json } from '../lib/http';
 
 interface Env {
@@ -23,7 +23,7 @@ function daysUntil(monthDay: string, now: Date): number {
 export async function handleDashboardSummary(
   _request: Request,
   env: Env,
-  user: CurrentUser
+  user: ProjectUser
 ): Promise<Response> {
   const db = env.whatsapp_greeting_agent_db;
 
@@ -31,33 +31,34 @@ export async function handleDashboardSummary(
     db
       .prepare(
         `SELECT
-           (SELECT COUNT(*) FROM Recipients WHERE OwnerUserId = ?1) AS recipients,
-           (SELECT COUNT(*) FROM Recipients WHERE OwnerUserId = ?1
-              AND OptInConfirmedAtUtc IS NOT NULL AND OptedOutAtUtc IS NULL) AS optedIn,
-           (SELECT COUNT(*) FROM RecipientGroups WHERE OwnerUserId = ?1) AS groups`
+           (SELECT COUNT(*) FROM Recipients WHERE ProjectId = ?1) AS recipients,
+           (SELECT COUNT(*) FROM Recipients WHERE ProjectId = ?1
+            AND OptInConfirmedAtUtc IS NOT NULL AND OptedOutAtUtc IS NULL) AS optedIn,
+           (SELECT COUNT(*) FROM RecipientGroups WHERE ProjectId = ?1) AS groups`
       )
-      .bind(user.id)
+      .bind(user.projectId)
       .first<{ recipients: number; optedIn: number; groups: number }>(),
     db
       .prepare(
-        `SELECT Status, COUNT(*) AS n FROM ScheduledMessages
-         WHERE OwnerUserId = ? GROUP BY Status`
+        `SELECT m.Status, COUNT(*) AS n FROM ScheduledMessages m
+         INNER JOIN SchedulePlans p ON p.Id = m.PlanId
+         WHERE p.ProjectId = ? GROUP BY m.Status`
       )
-      .bind(user.id)
+      .bind(user.projectId)
       .all<{ Status: string; n: number }>(),
     db
       .prepare(
         `SELECT Status, COUNT(*) AS n FROM SchedulePlans
-         WHERE OwnerUserId = ? GROUP BY Status`
+         WHERE ProjectId = ? GROUP BY Status`
       )
-      .bind(user.id)
+      .bind(user.projectId)
       .all<{ Status: string; n: number }>(),
     db
       .prepare(
         `SELECT Id, Name, DateOfBirth, Place FROM Recipients
-         WHERE OwnerUserId = ? AND DateOfBirth IS NOT NULL LIMIT 5000`
+         WHERE ProjectId = ? AND DateOfBirth IS NOT NULL LIMIT 5000`
       )
-      .bind(user.id)
+      .bind(user.projectId)
       .all<{ Id: string; Name: string; DateOfBirth: string; Place: string | null }>(),
   ]);
 

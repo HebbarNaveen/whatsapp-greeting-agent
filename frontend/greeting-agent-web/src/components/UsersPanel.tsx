@@ -8,10 +8,11 @@ import {
 
 import { adminUserService } from '../services/adminUserService';
 import type { AdminUser } from '../models/admin';
+import type { Project } from '../models/projects';
 
 interface Props {
-  isSuperAdmin: boolean;
   currentUserId: string;
+  projects: Project[];
 }
 
 interface Credential {
@@ -24,7 +25,7 @@ function formatDate(date: string | null) {
   return date ? new Date(date).toLocaleString() : 'Never';
 }
 
-export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
+export default function UsersPanel({ currentUserId, projects }: Props) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -33,6 +34,8 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState('User');
+  const [projectId, setProjectId] = useState('');
+  const [projectRole, setProjectRole] = useState<'ADMIN' | 'USER'>('USER');
   const [busy, setBusy] = useState(false);
 
   const [editing, setEditing] = useState<AdminUser | null>(null);
@@ -64,7 +67,8 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
     setError(null);
     try {
       const created = await adminUserService.create(
-        email.trim(), displayName.trim(), role
+        email.trim(), displayName.trim(), role,
+        projectId && role === 'User' ? { projectId, projectRole } : undefined
       );
       setCredential({
         email: created.email,
@@ -119,7 +123,7 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
     event.preventDefault();
     if (!editing) return;
     setEditError(null);
-    const canChangeRole = isSuperAdmin && editing.id !== currentUserId;
+    const canChangeRole = editing.id !== currentUserId;
     try {
       await adminUserService.update(editing.id, {
         displayName: editName.trim(),
@@ -142,9 +146,10 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
     <Box>
       <Typography variant="h5" sx={{ fontWeight: 700 }}>User management</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Add users. A strong temporary password is generated and shown once;
-        you are responsible for sharing it securely. The user must change it
-        at first sign-in.
+        Add people and (optionally) place them in a project as an Admin (manages
+        the project) or User (read-only). A strong temporary password is generated
+        and shown once; you are responsible for sharing it securely. More project
+        access can be granted from the Projects tab.
       </Typography>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -157,10 +162,26 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
           value={email} onChange={e => setEmail(e.target.value)} sx={{ flexGrow: 1 }} />
         <TextField select label="Role" size="small" value={role}
           onChange={e => setRole(e.target.value)} sx={{ minWidth: 150 }}>
-          <MenuItem value="User">User</MenuItem>
-          {isSuperAdmin && <MenuItem value="Admin">Admin</MenuItem>}
-          {isSuperAdmin && <MenuItem value="SuperAdmin">SuperAdmin</MenuItem>}
+          <MenuItem value="User">Standard user</MenuItem>
+          <MenuItem value="SuperAdmin">Super Admin (all projects)</MenuItem>
         </TextField>
+        {role === 'User' && (
+          <>
+            <TextField select label="Project" size="small" value={projectId}
+              onChange={e => setProjectId(e.target.value)} sx={{ minWidth: 170 }}>
+              <MenuItem value="">None yet</MenuItem>
+              {projects.map(p => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+            </TextField>
+            {projectId && (
+              <TextField select label="Project role" size="small" value={projectRole}
+                onChange={e => setProjectRole(e.target.value as 'ADMIN' | 'USER')}
+                sx={{ minWidth: 150 }}>
+                <MenuItem value="ADMIN">Admin (manage)</MenuItem>
+                <MenuItem value="USER">User (read-only)</MenuItem>
+              </TextField>
+            )}
+          </>
+        )}
         <Button type="submit" variant="contained"
           disabled={busy || !email.trim() || !displayName.trim()}>
           Add user
@@ -173,7 +194,7 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
             <TableRow>
               <TableCell>Name</TableCell>
               <TableCell>Email</TableCell>
-              <TableCell>Roles</TableCell>
+              <TableCell>Access</TableCell>
               <TableCell>Status</TableCell>
               <TableCell>Added by</TableCell>
               <TableCell>Last login</TableCell>
@@ -191,11 +212,17 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
                 <TableCell>{user.displayName}</TableCell>
                 <TableCell>{user.email}</TableCell>
                 <TableCell>
-                  <Stack direction="row" spacing={0.5}>
-                    {user.roles.map(r => (
-                      <Chip key={r} size="small" label={r}
-                        color={r === 'SuperAdmin' ? 'primary' : 'default'} />
+                  <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                    {user.roles.includes('SuperAdmin') && (
+                      <Chip size="small" label="Super Admin" color="primary" />
+                    )}
+                    {user.projects.map(p => (
+                      <Chip key={p.projectId} size="small" variant="outlined"
+                        label={`${p.name} · ${p.role === 'ADMIN' ? 'Admin' : 'User'}`} />
                     ))}
+                    {!user.roles.includes('SuperAdmin') && user.projects.length === 0 && (
+                      <Typography variant="caption" color="text.secondary">No project</Typography>
+                    )}
                   </Stack>
                 </TableCell>
                 <TableCell>
@@ -210,9 +237,7 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
                 <TableCell>{user.createdBy ?? '—'}</TableCell>
                 <TableCell>{formatDate(user.lastLoginAtUtc)}</TableCell>
                 <TableCell align="right">
-                  {(isSuperAdmin || user.id === currentUserId || user.roles.every(r => r === 'User')) && (
-                    <Button size="small" onClick={() => openEdit(user)}>Edit</Button>
-                  )}
+                  <Button size="small" onClick={() => openEdit(user)}>Edit</Button>
                   {user.id !== currentUserId && (
                     <>
                       <Button size="small" onClick={() => void handleReset(user)}>
@@ -249,12 +274,11 @@ export default function UsersPanel({ isSuperAdmin, currentUserId }: Props) {
               <TextField label="Email address" type="email" required value={editEmail}
                 onChange={e => setEditEmail(e.target.value)}
                 helperText="This is the user's sign-in email." />
-              {isSuperAdmin && editing?.id !== currentUserId && (
-                <TextField select label="Role" value={editRole}
+              {editing?.id !== currentUserId && (
+                <TextField select label="Account type" value={editRole}
                   onChange={e => setEditRole(e.target.value)}>
-                  <MenuItem value="User">User</MenuItem>
-                  <MenuItem value="Admin">Admin</MenuItem>
-                  <MenuItem value="SuperAdmin">SuperAdmin</MenuItem>
+                  <MenuItem value="User">Standard user</MenuItem>
+                  <MenuItem value="SuperAdmin">Super Admin (all projects)</MenuItem>
                 </TextField>
               )}
             </Stack>

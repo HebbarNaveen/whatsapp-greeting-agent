@@ -15,12 +15,12 @@ export const adminUserService = {
   create(
     email: string,
     displayName: string,
-    role: string
+    role: string,
+    project?: { projectId: string; projectRole: 'ADMIN' | 'USER' }
   ): Promise<CreateUserResponse> {
-    return api.post<
-      CreateUserResponse,
-      { email: string; displayName: string; role: string }
-    >('/admin/users', { email, displayName, role });
+    return api.post<CreateUserResponse, Record<string, string>>('/admin/users', {
+      email, displayName, role, ...(project ?? {}),
+    });
   },
 
   resetPassword(id: string): Promise<TemporaryPasswordResponse> {

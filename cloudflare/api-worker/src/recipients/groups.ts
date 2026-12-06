@@ -1,29 +1,29 @@
-import type { CurrentUser } from '../auth/me';
+import type { ProjectUser } from '../projects/access';
 import { audit, json, noContent, readJson } from '../lib/http';
 
 interface Env {
   whatsapp_greeting_agent_db: D1Database;
 }
 
-async function ownsGroup(db: D1Database, owner: CurrentUser, groupId: string) {
+async function groupExists(db: D1Database, projectId: string, groupId: string) {
   return (await db
-    .prepare('SELECT 1 AS x FROM RecipientGroups WHERE Id = ? AND OwnerUserId = ?')
-    .bind(groupId, owner.id)
+    .prepare('SELECT 1 AS x FROM RecipientGroups WHERE Id = ? AND ProjectId = ?')
+    .bind(groupId, projectId)
     .first()) !== null;
 }
 
 export async function handleListGroups(
-  _request: Request, env: Env, owner: CurrentUser
+  _request: Request, env: Env, owner: ProjectUser
 ): Promise<Response> {
   const result = await env.whatsapp_greeting_agent_db
     .prepare(
       `SELECT g.Id, g.Name, g.CreatedAtUtc,
               (SELECT COUNT(*) FROM RecipientGroupMembers m
                WHERE m.GroupId = g.Id) AS MemberCount
-       FROM RecipientGroups g WHERE g.OwnerUserId = ?
+       FROM RecipientGroups g WHERE g.ProjectId = ?
        ORDER BY g.Name COLLATE NOCASE LIMIT 200`
     )
-    .bind(owner.id)
+    .bind(owner.projectId)
     .all<{ Id: string; Name: string; CreatedAtUtc: string; MemberCount: number }>();
 
   return json({
@@ -35,7 +35,7 @@ export async function handleListGroups(
 }
 
 export async function handleCreateGroup(
-  request: Request, env: Env, owner: CurrentUser
+  request: Request, env: Env, owner: ProjectUser
 ): Promise<Response> {
   const body = await readJson<{ name?: unknown }>(request);
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -51,10 +51,10 @@ export async function handleCreateGroup(
     await db.batch([
       db
         .prepare(
-          `INSERT INTO RecipientGroups (Id, OwnerUserId, Name, NameNormalized,
-             CreatedAtUtc) VALUES (?, ?, ?, ?, ?)`
+          `INSERT INTO RecipientGroups (Id, OwnerUserId, ProjectId, Name, NameNormalized,
+             CreatedAtUtc) VALUES (?, ?, ?, ?, ?, ?)`
         )
-        .bind(id, owner.id, name, name.toLowerCase(), new Date().toISOString()),
+        .bind(id, owner.id, owner.projectId, name, name.toLowerCase(), new Date().toISOString()),
       audit(db, request, owner.id, 'GROUP_CREATED', 'RecipientGroup', id),
     ]);
   } catch {
@@ -65,12 +65,12 @@ export async function handleCreateGroup(
 }
 
 export async function handleDeleteGroup(
-  request: Request, env: Env, owner: CurrentUser, groupId: string
+  request: Request, env: Env, owner: ProjectUser, groupId: string
 ): Promise<Response> {
   const db = env.whatsapp_greeting_agent_db;
   const res = await db
-    .prepare('DELETE FROM RecipientGroups WHERE Id = ? AND OwnerUserId = ?')
-    .bind(groupId, owner.id)
+    .prepare('DELETE FROM RecipientGroups WHERE Id = ? AND ProjectId = ?')
+    .bind(groupId, owner.projectId)
     .run();
 
   if (res.meta.changes === 0) return json({ message: 'Group not found.' }, 404);
@@ -80,7 +80,7 @@ export async function handleDeleteGroup(
 }
 
 export async function handleAddMembers(
-  request: Request, env: Env, owner: CurrentUser, groupId: string
+  request: Request, env: Env, owner: ProjectUser, groupId: string
 ): Promise<Response> {
   const body = await readJson<{ recipientIds?: unknown }>(request);
 
@@ -93,7 +93,7 @@ export async function handleAddMembers(
   }
 
   const db = env.whatsapp_greeting_agent_db;
-  if (!(await ownsGroup(db, owner, groupId))) {
+  if (!(await groupExists(db, owner.projectId, groupId))) {
     return json({ message: 'Group not found.' }, 404);
   }
 
@@ -101,16 +101,16 @@ export async function handleAddMembers(
   const ids = body.recipientIds as string[];
   let added = 0;
 
-  // INSERT ... SELECT only adds recipients that belong to the same owner.
+  // INSERT ... SELECT only adds recipients that exist.
   for (let i = 0; i < ids.length; i += 40) {
     const results = await db.batch(
       ids.slice(i, i + 40).map(rid =>
         db
           .prepare(
             `INSERT OR IGNORE INTO RecipientGroupMembers (GroupId, RecipientId, AddedAtUtc)
-             SELECT ?, Id, ? FROM Recipients WHERE Id = ? AND OwnerUserId = ?`
+             SELECT ?, Id, ? FROM Recipients WHERE Id = ? AND ProjectId = ?`
           )
-          .bind(groupId, now, rid, owner.id)
+          .bind(groupId, now, rid, owner.projectId)
       )
     );
     added += results.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
@@ -120,10 +120,10 @@ export async function handleAddMembers(
 }
 
 export async function handleRemoveMember(
-  request: Request, env: Env, owner: CurrentUser, groupId: string, recipientId: string
+  request: Request, env: Env, owner: ProjectUser, groupId: string, recipientId: string
 ): Promise<Response> {
   const db = env.whatsapp_greeting_agent_db;
-  if (!(await ownsGroup(db, owner, groupId))) {
+  if (!(await groupExists(db, owner.projectId, groupId))) {
     return json({ message: 'Group not found.' }, 404);
   }
 

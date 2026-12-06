@@ -8,10 +8,10 @@ import {
 import { dashboardService } from '../services/dashboardService';
 import type { DashboardSummary } from '../models/dashboard';
 
-export type DashboardTarget = 'recipients' | 'scheduler' | 'users';
+export type DashboardTarget = 'recipients' | 'scheduler' | 'whatsapp';
 
 interface Props {
-  canManageUsers: boolean;
+  canEdit: boolean;
   onNavigate: (target: DashboardTarget) => void;
 }
 
@@ -38,7 +38,7 @@ function Stat({ label, value, hint, onClick }: {
   );
 }
 
-export default function DashboardPanel({ canManageUsers, onNavigate }: Props) {
+export default function DashboardPanel({ canEdit, onNavigate }: Props) {
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -107,6 +107,7 @@ export default function DashboardPanel({ canManageUsers, onNavigate }: Props) {
           </List>
         </Paper>
 
+        {canEdit ? (
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>Get started</Typography>
           <Stack spacing={1.5}>
@@ -119,17 +120,24 @@ export default function DashboardPanel({ canManageUsers, onNavigate }: Props) {
             <Step n={3} done={totalPlans > 0} title="Create a schedule plan"
               text="Birthday or broadcast, with your message and voice." action="Open scheduler"
               onClick={() => onNavigate('scheduler')} />
-            {canManageUsers && (
-              <Step n={4} done={false} title="Add team members"
-                text="Create users and share their temporary password." action="Manage users"
-                onClick={() => onNavigate('users')} />
-            )}
+            <Step n={4} done={false} title="Choose a WhatsApp connection"
+              text="Use the shared number or set up this project's own." action="Open WhatsApp"
+              onClick={() => onNavigate('whatsapp')} />
           </Stack>
           <Alert severity="info" sx={{ mt: 2 }}>
             Approvals and WhatsApp delivery tracking are not available yet; generated
             voice messages stop at “Audio ready”.
           </Alert>
         </Paper>
+        ) : (
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>Read-only access</Typography>
+            <Typography color="text.secondary">
+              You can view this project’s recipients, schedules and generated messages.
+              Ask a project Admin or a Super Admin if something needs to change.
+            </Typography>
+          </Paper>
+        )}
       </Box>
     </Box>
   );

@@ -8,6 +8,7 @@ export interface AdminUser {
   createdAtUtc: string;
   createdBy: string | null;
   roles: string[];
+  projects: { projectId: string; name: string; role: 'ADMIN' | 'USER' }[];
 }
 
 export interface Pagination {

@@ -12,6 +12,8 @@ import {
   CircularProgress,
   Container,
   IconButton,
+  MenuItem,
+  Select,
   Stack,
   Tab,
   Tabs,
@@ -20,11 +22,16 @@ import {
   Typography,
 } from '@mui/material';
 
-import CloudQueueIcon from '@mui/icons-material/CloudQueue';
+import Logo from './components/Logo';
+import WhatsAppPanel, { GlobalWhatsAppPanel } from './components/WhatsAppPanel';
+import ProjectsPanel from './components/ProjectsPanel';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import LogoutIcon from '@mui/icons-material/Logout';
 
 import { api } from './services/api';
+import { projectService } from './services/projectService';
+import { projectContext } from './services/projectContext';
+import type { Project } from './models/projects';
 import UsersPanel from './components/UsersPanel';
 import RecipientsPanel from './components/RecipientsPanel';
 import SchedulesPanel from './components/SchedulesPanel';
@@ -38,11 +45,16 @@ import type { HealthResponse } from './models/health';
 
 type ConnectionState = 'loading' | 'connected' | 'error';
 
-type TabKey = 'dashboard' | 'recipients' | 'scheduler' | 'users';
+type TabKey =
+  | 'dashboard' | 'recipients' | 'scheduler' | 'whatsapp'
+  | 'projects' | 'users' | 'globalWhatsapp';
 
 function App() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [tab, setTab] = useState<TabKey>('dashboard');
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [projectId, setProjectId] = useState<string | null>(projectContext.get());
   const [restoring, setRestoring] = useState(
     () => authService.getCurrentSession() !== null
   );
@@ -64,7 +76,28 @@ function App() {
     session?.user.roles.some(role => role.toUpperCase() === name) ?? false;
 
   const isSuperAdmin = hasRole('SUPERADMIN');
-  const canManageUsers = isSuperAdmin || hasRole('ADMIN');
+  const project = projects.find(p => p.id === projectId) ?? null;
+  const canEdit = project?.role === 'ADMIN' || project?.role === 'SUPERADMIN';
+
+  const selectProject = (id: string | null) => {
+    projectContext.set(id);
+    setProjectId(id);
+  };
+
+  const loadProjects = useCallback(async () => {
+    try {
+      const { projects: list } = await projectService.list();
+      setProjects(list);
+      const stored = projectContext.get();
+      const next = list.find(p => p.id === stored)?.id ?? list[0]?.id ?? null;
+      projectContext.set(next);
+      setProjectId(next);
+    } catch {
+      setProjects([]);
+    } finally {
+      setProjectsLoaded(true);
+    }
+  }, []);
 
   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -101,6 +134,8 @@ function App() {
     setConnectionState('loading');
     setError(null);
     setTab('dashboard');
+    setProjects([]);
+    setProjectsLoaded(false);
   };
 
   const checkApiHealth = useCallback(async () => {
@@ -167,6 +202,19 @@ function App() {
     }
   }, [session, checkApiHealth]);
 
+  const signedIn = session !== null && !session.user.mustChangePassword;
+  useEffect(() => {
+    if (signedIn) void loadProjects();
+  }, [signedIn, loadProjects]);
+
+  // Super Admins with no project yet land on the Projects tab.
+  useEffect(() => {
+    if (projectsLoaded && isSuperAdmin && !projectId && tab !== 'users' &&
+        tab !== 'globalWhatsapp' && tab !== 'projects') {
+      setTab('projects');
+    }
+  }, [projectsLoaded, isSuperAdmin, projectId, tab]);
+
   if (restoring) {
     return (
       <Box
@@ -210,10 +258,7 @@ function App() {
                 alignItems: 'center',
               }}
             >
-              <CloudQueueIcon
-                color="primary"
-                sx={{ fontSize: 52 }}
-              />
+              <Logo size={64} />
 
               <Typography
                 variant="h5"
@@ -316,6 +361,35 @@ function App() {
     );
   }
 
+  if (!projectsLoaded) {
+    return (
+      <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
+        <CircularProgress />
+      </Box>
+    );
+  }
+
+  // People who are not in any project (and are not Super Admins) have nothing to open.
+  if (!isSuperAdmin && projects.length === 0) {
+    return (
+      <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2 }}>
+        <Card sx={{ maxWidth: 440 }}>
+          <CardContent sx={{ p: 4 }}>
+            <Stack spacing={2} sx={{ alignItems: 'center', textAlign: 'center' }}>
+              <Logo size={56} />
+              <Typography variant="h6" sx={{ fontWeight: 700 }}>No project yet</Typography>
+              <Typography color="text.secondary">
+                Your account ({session.user.email}) hasn’t been added to a project.
+                Ask a Super Admin to add you to one.
+              </Typography>
+              <Button variant="outlined" onClick={handleLogout}>Sign out</Button>
+            </Stack>
+          </CardContent>
+        </Card>
+      </Box>
+    );
+  }
+
   // Authenticated dashboard
   return (
     <Box
@@ -326,7 +400,7 @@ function App() {
     >
       <AppBar position="static" elevation={0}>
         <Toolbar>
-          <CloudQueueIcon sx={{ mr: 1.5 }} />
+          <Box sx={{ mr: 1.5, display: 'flex' }}><Logo size={34} /></Box>
 
           <Typography
             variant="h6"
@@ -336,16 +410,22 @@ function App() {
             WhatsApp Greeting Agent
           </Typography>
 
-          <Chip
-            label="Development"
-            color="default"
-            variant="outlined"
-            sx={{
-              color: 'white',
-              borderColor: 'rgba(255,255,255,0.5)',
-              mr: 2,
-            }}
-          />
+          {projects.length > 0 && (
+            <Select size="small" value={projectId ?? ''} displayEmpty
+              onChange={e => { selectProject(e.target.value || null); setTab('dashboard'); }}
+              sx={{
+                mr: 2, minWidth: 180, color: 'white',
+                '.MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,0.5)' },
+                '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: 'white' },
+                '.MuiSvgIcon-root': { color: 'white' },
+              }}>
+              {projects.map(p => (
+                <MenuItem key={p.id} value={p.id}>
+                  {p.name}{!p.isActive ? ' (inactive)' : ''}
+                </MenuItem>
+              ))}
+            </Select>
+          )}
 
           <Box sx={{ textAlign: 'right', mr: 2 }}>
             <Typography variant="body2">
@@ -353,7 +433,9 @@ function App() {
             </Typography>
 
             <Typography variant="caption">
-              {session.user.roles.join(', ')}
+              {isSuperAdmin
+                ? 'Super Admin'
+                : project?.role === 'ADMIN' ? 'Project Admin' : 'Read-only'}
             </Typography>
           </Box>
 
@@ -368,22 +450,41 @@ function App() {
       </AppBar>
 
       <Container maxWidth="lg" sx={{ py: 4 }}>
-        <Tabs value={tab} onChange={(_, value: TabKey) => setTab(value)} sx={{ mb: 3 }}>
-          <Tab label="Dashboard" value="dashboard" />
-          <Tab label="Recipients" value="recipients" />
-          <Tab label="Scheduler" value="scheduler" />
-          {canManageUsers && <Tab label="Users" value="users" />}
+        <Tabs value={tab} onChange={(_, value: TabKey) => setTab(value)} sx={{ mb: 3 }}
+          variant="scrollable" scrollButtons="auto">
+          {project && <Tab label="Dashboard" value="dashboard" />}
+          {project && <Tab label="Recipients" value="recipients" />}
+          {project && <Tab label="Scheduler" value="scheduler" />}
+          {project && <Tab label="WhatsApp" value="whatsapp" />}
+          {isSuperAdmin && <Tab label="Projects" value="projects" />}
+          {isSuperAdmin && <Tab label="Users" value="users" />}
+          {isSuperAdmin && <Tab label="Global WhatsApp" value="globalWhatsapp" />}
         </Tabs>
 
-        {tab === 'recipients' && <RecipientsPanel />}
-
-        {tab === 'scheduler' && <SchedulesPanel />}
-
-        {tab === 'users' && canManageUsers && (
-          <UsersPanel isSuperAdmin={isSuperAdmin} currentUserId={session.user.id} />
+        {project && !project.isActive && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            This project is inactive: members can’t open it and its schedules are paused.
+          </Alert>
         )}
 
-        {tab === 'dashboard' && (<>
+        {project && tab === 'recipients' && <RecipientsPanel key={project.id} readOnly={!canEdit} />}
+
+        {project && tab === 'scheduler' && <SchedulesPanel key={project.id} readOnly={!canEdit} />}
+
+        {project && tab === 'whatsapp' && <WhatsAppPanel key={project.id} projectName={project.name} />}
+
+        {tab === 'projects' && isSuperAdmin && (
+          <ProjectsPanel projects={projects} onChanged={loadProjects}
+            onOpen={id => { selectProject(id); setTab('dashboard'); }} />
+        )}
+
+        {tab === 'users' && isSuperAdmin && (
+          <UsersPanel currentUserId={session.user.id} projects={projects} />
+        )}
+
+        {tab === 'globalWhatsapp' && isSuperAdmin && <GlobalWhatsAppPanel />}
+
+        {project && tab === 'dashboard' && (<>
         <Stack spacing={1} sx={{ mb: 4 }}>
           <Typography
             variant="h4"
@@ -393,13 +494,13 @@ function App() {
           </Typography>
 
           <Typography color="text.secondary">
-            Your recipients, schedules and generated voice messages
+            {project?.name} — recipients, schedules and generated voice messages
             at a glance.
           </Typography>
         </Stack>
 
         <Box>
-          <DashboardPanel canManageUsers={canManageUsers} onNavigate={setTab} />
+          <DashboardPanel key={project?.id} canEdit={canEdit} onNavigate={setTab} />
         </Box>
         <Box sx={{ mt: 4 }}>
         {/* Backend API connection */}
@@ -476,7 +577,6 @@ function App() {
             {connectionState === 'connected' && health && (
               <Alert severity="success" sx={{ mt: 3 }}>
                 {health.application} is {health.status}.
-                Environment: {health.environment}.
               </Alert>
             )}
 

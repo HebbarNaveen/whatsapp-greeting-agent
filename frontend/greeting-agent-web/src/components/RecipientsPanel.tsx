@@ -32,7 +32,7 @@ function ageOf(dob: string): number | null {
   return age >= 0 ? age : null;
 }
 
-export default function RecipientsPanel() {
+export default function RecipientsPanel({ readOnly = false }: { readOnly?: boolean }) {
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [groups, setGroups] = useState<RecipientGroup[]>([]);
   const [groupId, setGroupId] = useState<string | null>(null);
@@ -228,16 +228,18 @@ export default function RecipientsPanel() {
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 700 }}>Recipients &amp; groups</Typography>
           <Typography variant="body2" color="text.secondary">
-            People who receive your messages. Only you can see your recipients.
+            People who receive this project’s messages. {readOnly && 'You have read-only access.'}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1}>
-          <Button component="a" href="/recipients-template.csv" download>
-            Download CSV template
-          </Button>
-          <Button variant="outlined" onClick={openAdd}>Add recipient</Button>
-          <Button variant="contained" onClick={() => setImportOpen(true)}>Import CSV</Button>
-        </Stack>
+        {!readOnly && (
+          <Stack direction="row" spacing={1}>
+            <Button component="a" href="/recipients-template.csv" download>
+              Download CSV template
+            </Button>
+            <Button variant="outlined" onClick={openAdd}>Add recipient</Button>
+            <Button variant="contained" onClick={() => setImportOpen(true)}>Import CSV</Button>
+          </Stack>
+        )}
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
@@ -254,19 +256,23 @@ export default function RecipientsPanel() {
               <ListItemButton key={g.id} selected={groupId === g.id}
                 onClick={() => { setGroupId(g.id); setPage(1); }}>
                 <ListItemText primary={g.name} secondary={`${g.memberCount} member(s)`} />
-                <Button size="small" color="error"
-                  onClick={e => { e.stopPropagation(); void handleDeleteGroup(g); }}>
-                  Delete
-                </Button>
+                {!readOnly && (
+                  <Button size="small" color="error"
+                    onClick={e => { e.stopPropagation(); void handleDeleteGroup(g); }}>
+                    Delete
+                  </Button>
+                )}
               </ListItemButton>
             ))}
           </List>
-          <Stack component="form" onSubmit={handleCreateGroup} direction="row"
-            spacing={1} sx={{ p: 1.5 }}>
-            <TextField size="small" placeholder="New group" value={newGroup}
-              onChange={e => setNewGroup(e.target.value)} />
-            <Button type="submit" disabled={!newGroup.trim()}>Add</Button>
-          </Stack>
+          {!readOnly && (
+            <Stack component="form" onSubmit={handleCreateGroup} direction="row"
+              spacing={1} sx={{ p: 1.5 }}>
+              <TextField size="small" placeholder="New group" value={newGroup}
+                onChange={e => setNewGroup(e.target.value)} />
+              <Button type="submit" disabled={!newGroup.trim()}>Add</Button>
+            </Stack>
+          )}
         </Paper>
 
         <Box sx={{ flexGrow: 1, width: '100%' }}>
@@ -274,20 +280,24 @@ export default function RecipientsPanel() {
             <TextField size="small" placeholder="Search name, mobile or place" value={query}
               onChange={e => { setQuery(e.target.value); setPage(1); }}
               sx={{ flexGrow: 1 }} />
-            <TextField select size="small" label="Add selected to group"
-              value={addTarget} onChange={e => setAddTarget(e.target.value)}
-              sx={{ minWidth: 200 }}>
-              {groups.map(g => <MenuItem key={g.id} value={g.id}>{g.name}</MenuItem>)}
-            </TextField>
-            <Button variant="outlined" disabled={!addTarget || selected.size === 0}
-              onClick={() => void handleAddToGroup()}>
-              Add ({selected.size})
-            </Button>
-            {groupId && (
-              <Button color="error" disabled={selected.size === 0}
-                onClick={() => void handleRemoveFromGroup()}>
-                Remove from group
-              </Button>
+            {!readOnly && (
+              <>
+                <TextField select size="small" label="Add selected to group"
+                  value={addTarget} onChange={e => setAddTarget(e.target.value)}
+                  sx={{ minWidth: 200 }}>
+                  {groups.map(g => <MenuItem key={g.id} value={g.id}>{g.name}</MenuItem>)}
+                </TextField>
+                <Button variant="outlined" disabled={!addTarget || selected.size === 0}
+                  onClick={() => void handleAddToGroup()}>
+                  Add ({selected.size})
+                </Button>
+                {groupId && (
+                  <Button color="error" disabled={selected.size === 0}
+                    onClick={() => void handleRemoveFromGroup()}>
+                    Remove from group
+                  </Button>
+                )}
+              </>
             )}
           </Stack>
 
@@ -316,7 +326,7 @@ export default function RecipientsPanel() {
                 {recipients.map(r => (
                   <TableRow key={r.id} hover>
                     <TableCell padding="checkbox">
-                      <Checkbox checked={selected.has(r.id)} onChange={() => toggle(r.id)} />
+                      {!readOnly && <Checkbox checked={selected.has(r.id)} onChange={() => toggle(r.id)} />}
                     </TableCell>
                     <TableCell>
                       {r.name}
@@ -345,10 +355,14 @@ export default function RecipientsPanel() {
                         color={r.optedOut ? 'error' : r.optedIn ? 'success' : 'warning'} />
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                      <Button size="small" onClick={() => openEdit(r)}>Edit</Button>
-                      <Button size="small" color="error" onClick={() => void handleDelete(r)}>
-                        Delete
-                      </Button>
+                      {!readOnly && (
+                        <>
+                          <Button size="small" onClick={() => openEdit(r)}>Edit</Button>
+                          <Button size="small" color="error" onClick={() => void handleDelete(r)}>
+                            Delete
+                          </Button>
+                        </>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
