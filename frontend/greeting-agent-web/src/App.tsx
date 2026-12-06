@@ -32,6 +32,7 @@ import { api } from './services/api';
 import { projectService } from './services/projectService';
 import { projectContext } from './services/projectContext';
 import type { Project } from './models/projects';
+import TeamPanel from './components/TeamPanel';
 import UsersPanel from './components/UsersPanel';
 import RecipientsPanel from './components/RecipientsPanel';
 import SchedulesPanel from './components/SchedulesPanel';
@@ -47,7 +48,7 @@ type ConnectionState = 'loading' | 'connected' | 'error';
 
 type TabKey =
   | 'dashboard' | 'recipients' | 'scheduler' | 'whatsapp'
-  | 'projects' | 'users' | 'globalWhatsapp';
+  | 'team' | 'projects' | 'users' | 'globalWhatsapp';
 
 function App() {
   const [session, setSession] = useState<AuthSession | null>(null);
@@ -456,6 +457,7 @@ function App() {
           {project && <Tab label="Recipients" value="recipients" />}
           {project && <Tab label="Scheduler" value="scheduler" />}
           {project && <Tab label="WhatsApp" value="whatsapp" />}
+          {project && canEdit && <Tab label="Team" value="team" />}
           {isSuperAdmin && <Tab label="Projects" value="projects" />}
           {isSuperAdmin && <Tab label="Users" value="users" />}
           {isSuperAdmin && <Tab label="Global WhatsApp" value="globalWhatsapp" />}
@@ -470,6 +472,11 @@ function App() {
         {project && tab === 'recipients' && <RecipientsPanel key={project.id} readOnly={!canEdit} />}
 
         {project && tab === 'scheduler' && <SchedulesPanel key={project.id} readOnly={!canEdit} />}
+
+        {project && canEdit && tab === 'team' && (
+          <TeamPanel key={project.id} projectId={project.id} projectName={project.name}
+            currentUserId={session.user.id} isSuperAdmin={isSuperAdmin} />
+        )}
 
         {project && tab === 'whatsapp' && <WhatsAppPanel key={project.id} projectName={project.name} />}
 

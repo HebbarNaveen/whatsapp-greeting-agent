@@ -17,7 +17,7 @@
 		}
 	],
 	"routes": [
-		{ "pattern": "whatsapp-greeting-agent.naveenhebbar.com", "custom_domain": true }
+		{ "pattern": "greetings.naveenhebbar.com", "custom_domain": true }
 	],
 	"assets": {
 		"directory": "../../frontend/greeting-agent-web/dist",

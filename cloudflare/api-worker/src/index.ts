@@ -5,7 +5,7 @@ import {
 } from './auth/me';
 import {
   handleCreateUser, handleListUsers, handleResetPassword, handleSetActive,
-  handleUpdateUser,
+  handleUpdateUser, handleDeleteUser,
   isManager,
 } from './users/manage';
 import {
@@ -67,6 +67,16 @@ async function handleProjectRoutes(
 
   if (path === '/dashboard/summary' && method === 'GET') {
     return handleDashboardSummary(request, env, user);
+  }
+
+  // ---- Project members (project Admins and SuperAdmins) ----
+  if (path === '/members' && method === 'GET') return handleListMembers(request, env, user);
+  if (path === '/members' && method === 'POST') return handleAddMember(request, env, user);
+  if ((m = route(path, `/members/${ID}`)) && method === 'PUT') {
+    return handleUpdateMember(request, env, user, m[1]);
+  }
+  if ((m = route(path, `/members/${ID}`)) && method === 'DELETE') {
+    return handleRemoveProjectMember(request, env, user, m[1]);
   }
 
   // ---- WhatsApp connection for this project ----
@@ -170,6 +180,9 @@ async function handleAuthenticated(
     if ((m = route(path, `/admin/users/${ID}/reset-password`)) && method === 'POST') {
       return handleResetPassword(request, env, user, m[1]);
     }
+    if ((m = route(path, `/admin/users/${ID}`)) && method === 'DELETE') {
+      return handleDeleteUser(request, env, user, m[1]);
+    }
     if ((m = route(path, `/admin/users/${ID}/active`)) && method === 'POST') {
       return handleSetActive(request, env, user, m[1]);
     }
@@ -194,15 +207,6 @@ async function handleAuthenticated(
   if ((m = route(path, `/projects/${ID}/active`)) && method === 'POST') {
     return handleSetProjectActive(request, env, user, m[1]);
   }
-  if ((m = route(path, `/projects/${ID}/members`))) {
-    if (method === 'GET') return handleListMembers(request, env, user, m[1]);
-    if (method === 'POST') return handleAddMember(request, env, user, m[1]);
-  }
-  if ((m = route(path, `/projects/${ID}/members/${ID}`))) {
-    if (method === 'PUT') return handleUpdateMember(request, env, user, m[1], m[2]);
-    if (method === 'DELETE') return handleRemoveProjectMember(request, env, user, m[1], m[2]);
-  }
-
   // ---- Everything inside a project: /projects/:id/<resource> ----
   if ((m = /^\/projects\/([0-9a-fA-F-]{36})(\/.*)$/.exec(path))) {
     const access = await resolveProjectAccess(env, user, m[1]);

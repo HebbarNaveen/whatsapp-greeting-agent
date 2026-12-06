@@ -37,6 +37,10 @@ export const adminUserService = {
     return api.put<{ id: string }, typeof input>(`/admin/users/${id}`, input);
   },
 
+  remove(id: string): Promise<void> {
+    return api.delete<void>(`/admin/users/${id}`);
+  },
+
   setActive(id: string, isActive: boolean): Promise<void> {
     return api.post<void, { isActive: boolean }>(
       `/admin/users/${id}/active`,

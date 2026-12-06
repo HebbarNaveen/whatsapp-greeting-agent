@@ -137,6 +137,22 @@ export default function UsersPanel({ currentUserId, projects }: Props) {
     }
   };
 
+  const handleDelete = async (user: AdminUser) => {
+    const typed = window.prompt(
+      `Permanently delete ${user.displayName} (${user.email})?\n\n` +
+      'The account and its sign-in are removed for good. Recipients, groups and schedules ' +
+      'they created stay in their projects. This cannot be undone.\n\n' +
+      'Type DELETE to confirm.');
+    if (typed?.trim() !== 'DELETE') return;
+    setError(null);
+    try {
+      await adminUserService.remove(user.id);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete user.');
+    }
+  };
+
   const closeCredential = () => {
     setCredential(null);
     setCopied(false);
@@ -246,6 +262,9 @@ export default function UsersPanel({ currentUserId, projects }: Props) {
                       <Button size="small" color={user.isActive ? 'error' : 'primary'}
                         onClick={() => void handleToggle(user)}>
                         {user.isActive ? 'Deactivate' : 'Activate'}
+                      </Button>
+                      <Button size="small" color="error" onClick={() => void handleDelete(user)}>
+                        Delete
                       </Button>
                     </>
                   )}

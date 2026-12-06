@@ -152,7 +152,7 @@ troubleshooting.
 
 -   Worker: `whatsapp-greeting-agent-api`
 -   Worker URL:
-    `https://whatsapp-greeting-agent.naveenhebbar.com`
+    `https://greetings.naveenhebbar.com`
 -   D1 database: `whatsapp-greeting-agent-db`
 -   D1 binding: `whatsapp_greeting_agent_db`
 -   D1 ID: `3c645848-8cc1-421e-8f0e-48c9b58f03e1`
@@ -940,7 +940,7 @@ feature completion.
 
 ### 7.7d Languages, anniversary plans, message rerun
 
-- **Languages:** recipients choose from English plus the 22 scheduled Indian languages, shown as `Hindi : hi`. CSV accepts `Hindi : hi`, `hi` or `Hindi`; blank defaults to English; anything else is rejected. Lists live in `cloudflare/api-worker/src/lib/languages.ts` and `frontend/greeting-agent-web/src/models/languages.ts` (keep in sync). Voice generation is still English-only, so other languages are marked Skipped.
+- **Languages:** recipients choose from English plus the 22 scheduled Indian languages, shown as `Hindi : hi`. The Excel import accepts `Hindi : hi`, `hi` or `Hindi`; blank defaults to English; anything else is rejected. Lists live in `cloudflare/api-worker/src/lib/languages.ts` and `frontend/greeting-agent-web/src/models/languages.ts` (keep in sync). Voice generation is still English-only, so other languages are marked Skipped.
 - **Anniversary plans:** migration `0005_anniversary_plans.sql` rebuilds the plan tables to allow `ANNIVERSARY`. It fires yearly on the recipient's anniversary date (29 Feb falls on 28 Feb in non-leap years).
 - **Rerun:** `POST /schedules/:planId/messages/:messageId/rerun` regenerates one message's audio, re-rendering text from the plan's current template and recipient name. It is refused (409) for recipients who have not opted in or have opted out. The superseded audio is deleted unless another message shares it.
 
@@ -953,7 +953,7 @@ cd frontend/greeting-agent-web && npm run build
 cd ../../cloudflare/api-worker && npx wrangler deploy
 ```
 
-Live URL: https://whatsapp-greeting-agent.naveenhebbar.com. Secrets `JWT_PRIVATE_KEY_BASE64` and `JWT_PUBLIC_KEY_BASE64` are set with `wrangler secret put`. The deployed Worker uses the same D1 database as local dev, and its 15-minute cron trigger is now live.
+Live URL: https://greetings.naveenhebbar.com. Secrets `JWT_PRIVATE_KEY_BASE64` and `JWT_PUBLIC_KEY_BASE64` are set with `wrangler secret put`. The deployed Worker uses the same D1 database as local dev, and its 15-minute cron trigger is now live.
 
 ### 7.7f WhatsApp connections, English fallback, branding
 
@@ -976,4 +976,4 @@ Everything is organised into **projects**, each fully isolated from the others.
 
 ### 7.7h Excel upload template
 
-`frontend/greeting-agent-web/public/recipients-template.xlsx` has a **Recipients** sheet (header row only, text-formatted columns, dropdowns for language and gender, validation for mobile/dates/email), a **Read me** sheet with steps and a sample row, and a **Languages** sheet feeding the dropdown. Users fill in the Recipients sheet and save it as *CSV UTF-8*; the importer is unchanged. The language list is generated from `cloudflare/api-worker/src/lib/languages.ts` - if that list changes, regenerate the workbook. The example row deliberately lives on the Read me sheet, since every row on Recipients is imported.
+`frontend/greeting-agent-web/public/recipients-template.xlsx` has a **Recipients** sheet (header row only, text-formatted columns, dropdowns for language and gender, validation for mobile/dates/email), a **Read me** sheet with steps and a sample row, and a **Languages** sheet feeding the dropdown. Users fill in the Recipients sheet and upload the saved `.xlsx` directly (Recipients > Import from Excel). The browser reads it with `read-excel-file` (`services/spreadsheet.ts`) and sends the rows to the unchanged import endpoint; the UI no longer mentions CSV. The language list is generated from `cloudflare/api-worker/src/lib/languages.ts` - if that list changes, regenerate the workbook. The example row deliberately lives on the Read me sheet, since every row on Recipients is imported.

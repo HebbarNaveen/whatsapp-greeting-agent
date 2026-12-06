@@ -192,7 +192,7 @@ export async function handleImportRecipients(
   }>(request);
 
   if (!body || typeof body.csv !== 'string') {
-    return json({ message: 'csv (text) is required.' }, 400);
+    return json({ message: 'A spreadsheet is required.' }, 400);
   }
   if (body.consentConfirmed !== true) {
     return json(
@@ -201,7 +201,7 @@ export async function handleImportRecipients(
     );
   }
   if (new TextEncoder().encode(body.csv).length > MAX_CSV_BYTES) {
-    return json({ message: 'CSV is too large (max 1 MB).' }, 413);
+    return json({ message: 'Spreadsheet is too large.' }, 413);
   }
 
   const db = env.whatsapp_greeting_agent_db;
@@ -221,7 +221,7 @@ export async function handleImportRecipients(
 
   if (!columns) {
     return json(
-      { message: 'CSV needs a header row with at least name and mobile columns.' },
+      { message: 'The spreadsheet needs a header row with at least name and mobile columns.' },
       400
     );
   }

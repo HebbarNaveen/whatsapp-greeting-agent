@@ -362,3 +362,55 @@ export async function handleUpdateUser(
 
   return json({ id: userId, displayName, email, role: newRoleName });
 }
+
+/**
+ * Permanently deletes an account. Data the user created (recipients, groups,
+ * plans, media, projects) belongs to its project, so ownership moves to the
+ * Super Admin doing the delete instead of being cascaded away.
+ */
+export async function handleDeleteUser(
+  request: Request,
+  env: Env,
+  actor: CurrentUser,
+  userId: string
+): Promise<Response> {
+  const db = env.whatsapp_greeting_agent_db;
+
+  if (userId === actor.id) {
+    return json({ message: 'You cannot delete your own account.' }, 400);
+  }
+
+  const target = await findManagedUser(db, userId);
+  if (!target) return json({ message: 'User not found.' }, 404);
+
+  const superCount = await db
+    .prepare(
+      `SELECT COUNT(*) AS n,
+              SUM(CASE WHEN ur.UserId = ? THEN 1 ELSE 0 END) AS targetIsSuper
+       FROM UserRoles ur WHERE ur.RoleId = 'role-super-admin'`
+    )
+    .bind(userId)
+    .first<{ n: number; targetIsSuper: number | null }>();
+  if ((superCount?.targetIsSuper ?? 0) > 0 && (superCount?.n ?? 0) <= 1) {
+    return json({ message: 'You cannot delete the last Super Admin.' }, 400);
+  }
+
+  const reassign = (table: string, column: string) =>
+    db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).bind(actor.id, userId);
+
+  await db.batch([
+    reassign('Recipients', 'OwnerUserId'),
+    reassign('RecipientGroups', 'OwnerUserId'),
+    reassign('SchedulePlans', 'OwnerUserId'),
+    reassign('ScheduledMessages', 'OwnerUserId'),
+    reassign('MediaObjects', 'OwnerUserId'),
+    reassign('Projects', 'CreatedByUserId'),
+    db.prepare('UPDATE Users SET CreatedByUserId = NULL WHERE CreatedByUserId = ?').bind(userId),
+    db.prepare('UPDATE ProjectMembers SET AddedByUserId = NULL WHERE AddedByUserId = ?').bind(userId),
+    db.prepare('DELETE FROM Users WHERE Id = ?').bind(userId),
+    audit(db, request, actor.id, 'USER_DELETED', 'User', userId,
+      { email: target.Email.toLowerCase() }),
+  ]);
+
+  return new Response(null, { status: 204 });
+}

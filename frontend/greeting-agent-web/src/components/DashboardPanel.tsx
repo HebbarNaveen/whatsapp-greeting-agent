@@ -112,7 +112,7 @@ export default function DashboardPanel({ canEdit, onNavigate }: Props) {
           <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>Get started</Typography>
           <Stack spacing={1.5}>
             <Step n={1} done={(data?.recipients ?? 0) > 0} title="Add recipients"
-              text="Import a CSV or add people one by one." action="Open recipients"
+              text="Import a spreadsheet or add people one by one." action="Open recipients"
               onClick={() => onNavigate('recipients')} />
             <Step n={2} done={(data?.groups ?? 0) > 0} title="Organise into groups"
               text="Group people to target them together." action="Manage groups"

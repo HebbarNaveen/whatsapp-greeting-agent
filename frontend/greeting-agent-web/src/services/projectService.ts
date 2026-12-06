@@ -23,6 +23,11 @@ export const projectService = {
     api.post<{ userId: string; role: string }, { userId: string; role: string }>(
       `/projects/${id}/members`, { userId, role }),
 
+  addByEmail: (id: string, email: string, role: 'ADMIN' | 'USER', displayName?: string) =>
+    api.post<{ userId: string; role: string; temporaryPassword: string | null },
+      { email: string; role: string; displayName?: string }>(
+      `/projects/${id}/members`, { email, role, ...(displayName ? { displayName } : {}) }),
+
   setMemberRole: (id: string, userId: string, role: 'ADMIN' | 'USER') =>
     api.put<{ userId: string; role: string }, { role: string }>(
       `/projects/${id}/members/${userId}`, { role }),

@@ -8,6 +8,7 @@ import {
 } from '@mui/material';
 
 import { recipientService } from '../services/recipientService';
+import { readRecipientsWorkbook } from '../services/spreadsheet';
 import { LANGUAGES, languageLabel } from '../models/languages';
 import type { ImportResult, Recipient, RecipientGroup } from '../models/recipients';
 
@@ -47,8 +48,8 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
   const [addTarget, setAddTarget] = useState('');
 
   const [importOpen, setImportOpen] = useState(false);
-  const [csvText, setCsvText] = useState('');
-  const [csvName, setCsvName] = useState('');
+  const [fileText, setFileText] = useState('');
+  const [fileName, setFileName] = useState('');
   const [consent, setConsent] = useState(false);
   const [importGroup, setImportGroup] = useState('');
   const [importing, setImporting] = useState(false);
@@ -148,9 +149,16 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
   const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    setCsvName(file.name);
-    setCsvText(await file.text());
+    event.target.value = '';
     setImportResult(null);
+    setError(null);
+    try {
+      setFileText(await readRecipientsWorkbook(file));
+      setFileName(file.name);
+    } catch (err) {
+      setFileText(''); setFileName('');
+      fail(err, 'Could not read this file.');
+    }
   };
 
   const handleImport = async () => {
@@ -158,7 +166,7 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
     setError(null);
     try {
       const result = await recipientService.importCsv(
-        csvText, consent, importGroup || null
+        fileText, consent, importGroup || null
       );
       setImportResult(result);
       await refreshAll();
@@ -171,8 +179,8 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
 
   const closeImport = () => {
     setImportOpen(false);
-    setCsvText('');
-    setCsvName('');
+    setFileText('');
+    setFileName('');
     setConsent(false);
     setImportGroup('');
     setImportResult(null);
@@ -234,13 +242,10 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
         {!readOnly && (
           <Stack direction="row" spacing={1}>
             <Button component="a" href="/recipients-template.xlsx" download>
-              Excel template (dropdowns)
-            </Button>
-            <Button component="a" href="/recipients-template.csv" download>
-              CSV template
+              Excel template
             </Button>
             <Button variant="outlined" onClick={openAdd}>Add recipient</Button>
-            <Button variant="contained" onClick={() => setImportOpen(true)}>Import CSV</Button>
+            <Button variant="contained" onClick={() => setImportOpen(true)}>Import from Excel</Button>
           </Stack>
         )}
       </Stack>
@@ -385,28 +390,27 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
 
       {/* Import dialog */}
       <Dialog open={importOpen} onClose={closeImport} fullWidth maxWidth="sm">
-        <DialogTitle>Import recipients from CSV</DialogTitle>
+        <DialogTitle>Import recipients from Excel</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Typography variant="body2" color="text.secondary">
-              Header row required. Columns: <b>name</b>, <b>mobile</b> (with country
+              First row must be the header. Columns: <b>name</b>, <b>mobile</b> (with country
               code, e.g. +919876543210), email, dob (YYYY-MM-DD or DD/MM/YYYY),
               language (English or an Indian language, as <b>Hindi : hi</b> or just <b>hi</b>; blank = English), gender (male/female/other), place,
               anniversary (same date formats). Age is calculated from dob. Existing mobiles are updated.
             </Typography>
             <Alert severity="info">
               Easiest way: download the <b>Excel template</b> (language and gender dropdowns,
-              mobile column already formatted as Text), fill in the Recipients sheet, then
-              <b> File → Save As → CSV UTF-8</b> and upload that file here.
+              mobile column already formatted as Text), fill in the Recipients sheet, save it
+              and upload the <b>.xlsx</b> file here.
             </Alert>
             <Stack direction="row" spacing={1}>
               <Button variant="outlined" component="label">
                 Choose file
-                <input hidden type="file" accept=".csv,text/csv" onChange={e => void handleFile(e)} />
+                <input hidden type="file" accept=".xlsx" onChange={e => void handleFile(e)} />
               </Button>
               <Button component="a" href="/recipients-template.xlsx" download>Excel template</Button>
-              <Button component="a" href="/recipients-example.csv" download>Download example</Button>
-              <Typography variant="body2" sx={{ alignSelf: 'center' }}>{csvName}</Typography>
+              <Typography variant="body2" sx={{ alignSelf: 'center' }}>{fileName}</Typography>
             </Stack>
             <TextField select size="small" label="Also add to group (optional)"
               value={importGroup} onChange={e => setImportGroup(e.target.value)}>
@@ -434,7 +438,7 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
         <DialogActions>
           <Button onClick={closeImport}>Close</Button>
           <Button variant="contained" onClick={() => void handleImport()}
-            disabled={!csvText || !consent || importing}>
+            disabled={!fileText || !consent || importing}>
             Import
           </Button>
         </DialogActions>
