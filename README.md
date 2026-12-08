@@ -19,10 +19,11 @@ Repository: `HebbarNaveen/whatsapp-greeting-agent` (keep private).
 | Recipients, groups | Per project. **Excel (.xlsx) import** with a downloadable "Excel template" (dropdowns, validation). Opt-in consent required; opted-out/no-consent recipients are never messaged. English + 22 Indian languages |
 | Plans | Birthday and Anniversary (yearly; 29 Feb falls on 28 Feb in non-leap years) and Broadcast (one date). Send time + IANA timezone, recipients and/or groups, Draft/Active/Paused. Add/Edit dialog in five sections |
 | Message text | Placeholders `{firstName} {name} {place} {planName} {date} {age} {yearsMarried}`; typos rejected on save; a recipient missing a needed value gets a Failed message with a clear reason |
-| Voice | Sarvam AI Bulbul v4 Flash (`SARVAM_API_KEY` secret, optional `SARVAM_TTS_MODEL`), MP3. Chosen per plan when the plan is opened: a stock voice (222 voices, filtered by language) or a custom voice cloned from an uploaded sample (with consent and the sample's language); the plan's message language is saved with it. Preview uses the unsaved selection |
+| Voice | Sarvam AI Bulbul v4 Flash (`SARVAM_API_KEY` secret, optional `SARVAM_TTS_MODEL`), generated as WAV and loudness-boosted in the Worker (gain towards ~-14 dBFS RMS, max 8x, soft limiter; `boostLoudness` in `tts.ts`). Transient Sarvam errors (429/5xx/network) are retried up to 3 times with backoff. Chosen per plan when the plan is opened: a stock voice (222 voices, filtered by language) or a custom voice cloned from an uploaded sample (with consent and the sample's language); the plan's message language is saved with it. Preview uses the unsaved selection. **Cloned voices** are requested with `enable_qc` (Sarvam verifies the audio against the text) and `enable_text_normalization` (numbers/dates spoken); text over 1000 characters falls back to the stock voice. On upload, a sample longer than ~15 s is rejected and one under 5 s is accepted with a warning (`schedules/sampleCheck.ts`: exact for WAV, estimated for MP3, other formats unchecked). Samples uploaded before this check are not re-validated |
 | Runner | Cron every 15 min (UTC :00/:15/:30/:45) plus "Run now": queues due messages (idempotent per plan/recipient/day), generates audio, then sends. Per-message Rerun and Send/Retry |
 | WhatsApp connections | Global (Super Admin, can be made available to projects) or a project's own connection. Credentials verified on save; tokens AES-GCM encrypted in D1, never returned by the API |
 | WhatsApp sending | Approved **template** with up to 20 body variables `{{1}}..{{20}}`, each mapped to first/full name, place, plan name, date, age, years married, fixed text or the **audio link**. Variable count must match the template. Claim-before-send; no auto-retry after ambiguous failures; Meta 4xx and timeouts not retried; max 3 attempts |
+| Audio download | Plan dialog: a **Download** button beside the audio player (preview, sample or message) and a per-message **Download** button. Files are saved as `.wav` (older MP3 audio keeps `.mp3`) |
 | Audio link | Public `/api/listen/:token` player page and `/audio`. 256-bit token, 30-day expiry, unknown/expired = 404 |
 | UI | Project switcher; Team, Projects, Users, Global WhatsApp tabs by role; plan detail with send-status chips |
 
@@ -37,7 +38,7 @@ WhatsApp only lets a business start a conversation with an **approved template**
 - **Backend:** Cloudflare Worker (TypeScript, regex router) with D1. Path: `cloudflare/api-worker`. Worker name `whatsapp-greeting-agent`, workers.dev disabled, custom domain only.
 - **Database:** D1 `whatsapp-greeting-agent-db` (id `3c645848-8cc1-421e-8f0e-48c9b58f03e1`), migrations `0001`-`0010` applied remotely. **Local `wrangler dev` uses the remote D1** (`remote: true`), so local writes hit production data; the cron does not fire locally.
 - **Media:** base64 in D1 (`MediaObjects`). `MediaStore` switches to R2 automatically when a `MEDIA` R2 binding exists (R2 not enabled yet, path untested).
-- **AI/voice:** Workers AI TTS. Text generation with OpenAI/Semantic Kernel is **not** built.
+- **AI/voice:** Sarvam AI Bulbul TTS and voice cloning. Text generation with OpenAI/Semantic Kernel is **not** built.
 - **.NET:** `backend/GreetingAgent.slnx` is a layered scaffold (API/Application/Domain/Infrastructure, net10.0) that only validates the Worker's JWT via `/api/auth/me`. It is not used by the product; business logic lives in the Worker.
 
 ### Key code locations (`cloudflare/api-worker/src`)
@@ -48,7 +49,7 @@ WhatsApp only lets a business start a conversation with an **approved template**
 | `projects/` | `access.ts` (per-request project access, `canEdit`), `projects.ts` (projects, members) |
 | `users/manage.ts` | create/edit/reset/deactivate/delete users |
 | `recipients/` | recipients, groups, Excel-derived import |
-| `schedules/` | `plans.ts` (CRUD, validation, messages, send), `runner.ts` (cron/run-now/rerun), `tts.ts` |
+| `schedules/` | `plans.ts` (CRUD, validation, messages, send), `runner.ts` (cron/run-now/rerun), `tts.ts` (Sarvam TTS, retries, loudness), `voice.ts` (clone voice lifecycle), `sampleCheck.ts` (sample validation) |
 | `whatsapp/` | `connections.ts` (encrypted credentials, `resolveSendingCredentials`), `sender.ts` (template payload, send state machine), `variables.ts` (template variables and text placeholders) |
 | `listen/listen.ts` | public audio page |
 | `lib/languages.ts` | language list (keep in sync with the frontend copy and regenerate the Excel template if it changes) |
@@ -81,14 +82,14 @@ Meta app "Greeting Agent" (app id 1732873545110769), Test Messaging Account (WAB
    - R2 for media.
    - Refresh tokens, login rate limiting, session hardening (token currently in `sessionStorage`).
    - Automated tests (authorization, project isolation, send state machine); none exist in the repo.
-   - Non-English TTS and voice cloning (needs another provider).
+   - Listen-page Download link for recipients (the browser player's own menu works today).
    - Production review: password KDF strength (100k iterations, a Workers WebCrypto limit), email-verification policy, CSP/security headers, audit retention, CI, staging environment.
 
 ---
 
 ## 5. Known limitations
 
-- English-only stock voices; each message is synthesised per recipient.
+- Each message is synthesised per recipient. Audio generated before the loudness change stays at its old volume until rerun.
 - No delivery/read receipts yet (no webhook).
 - Messages go out at the next 15-minute tick after the scheduled time; only today's messages are auto-sent.
 - Roles are read from D1 on `/auth/me` and `/admin/users`, but other endpoints trust the 15-minute JWT claim.
