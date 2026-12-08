@@ -19,6 +19,8 @@ interface PlanRow {
   Timezone: string;
   BroadcastDate: string | null;
   StockVoice: string;
+  VoiceMode?: string;
+  SpeechLanguage?: string | null;
   VoiceSampleMediaId?: string | null;
   VoiceSampleLanguage?: string | null;
   SarvamVoiceId?: string | null;
@@ -179,7 +181,8 @@ async function generatePending(
 
     // Languages Sarvam does not cover fall back to English and the message
     // records that fact.
-    const note = isSupportedLanguage(m.PreferredLanguage)
+    const speechLanguage = plan.SpeechLanguage || m.PreferredLanguage;
+    const note = plan.SpeechLanguage || isSupportedLanguage(m.PreferredLanguage)
       ? null
       : `Generated in English (voice not available for recipient language: ${m.PreferredLanguage}).`;
 
@@ -199,14 +202,14 @@ async function generatePending(
     if (claim.meta.changes === 0) continue;
 
     try {
-      const cacheKey = `${m.PreferredLanguage}\n${m.RenderedText}`;
+      const cacheKey = `${speechLanguage}\n${m.RenderedText}`;
       let mediaId = cache.get(cacheKey)?.id;
 
       if (!mediaId) {
         budget.remaining--;
-        cloneVoiceId ??= await ensureCloneVoice(env, plan);
+        cloneVoiceId ??= plan.VoiceMode === 'custom' ? await ensureCloneVoice(env, plan) : null;
         const audio = await synthesize(
-          env, m.RenderedText, plan.StockVoice, m.PreferredLanguage, cloneVoiceId
+          env, m.RenderedText, plan.StockVoice, speechLanguage, cloneVoiceId
         );
         mediaId = await putMedia(
           env, plan.OwnerUserId, 'generated-audio', audio.contentType, audio.bytes
@@ -354,7 +357,7 @@ export async function runDuePlans(env: RunnerEnv): Promise<void> {
   const plans = await env.whatsapp_greeting_agent_db
     .prepare(
       `SELECT s.Id, s.OwnerUserId, s.ProjectId, s.PlanType, s.MessageText,
-              s.SendTimeLocal, s.Timezone, s.BroadcastDate, s.StockVoice,
+              s.SendTimeLocal, s.Timezone, s.BroadcastDate, s.StockVoice, s.VoiceMode, s.SpeechLanguage,
               s.VoiceSampleMediaId, s.VoiceSampleLanguage, s.SarvamVoiceId, s.Name, s.TemplateName, s.TemplateLanguage, s.TemplateVariables
        FROM SchedulePlans s INNER JOIN Projects p ON p.Id = s.ProjectId
        WHERE s.Status = 'Active' AND p.IsActive = 1`

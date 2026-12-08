@@ -31,7 +31,9 @@ export interface SchedulePlan {
   sendTime: string;
   timezone: string;
   broadcastDate: string | null;
+  voiceMode: VoiceMode;
   stockVoice: string;
+  speechLanguage: string | null;
   templateName: string | null;
   templateLanguage: string | null;
   templateVariables: TemplateVariable[] | null;
@@ -60,7 +62,6 @@ export interface PlanInput {
   sendTime: string;
   timezone: string;
   broadcastDate: string | null;
-  stockVoice: string;
   templateName: string | null;
   templateLanguage: string | null;
   templateVariables: TemplateVariable[] | null;
@@ -89,4 +90,17 @@ export interface RunSummary {
   sent: number;
   sendFailed: number;
   sendNotice: string | null;
+}
+
+export type VoiceMode = 'stock' | 'custom';
+
+export interface VoiceOptions {
+  languages: { code: string; name: string; hasStockVoices: boolean }[];
+  voices: { id: string; name: string; style: string; language: string }[];
+}
+
+export interface VoiceSelection {
+  mode: VoiceMode;
+  voice: string;
+  language: string;
 }

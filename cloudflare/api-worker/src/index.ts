@@ -20,7 +20,7 @@ import {
   handleCreatePlan, handleDeletePlan, handleDeleteVoiceSample, handleGetPlan,
   handleGetVoiceSample, handleListMessages, handleListPlans, handleMessageAudio,
   handlePreview, handleRerunMessage, handleRunNow, handleSendMessage, handleSetPlanStatus, handleUpdatePlan,
-  handleUploadVoiceSample,
+  handleUploadVoiceSample, handleVoiceOptions, handleSaveVoiceSettings,
 } from './schedules/plans';
 import { runDuePlans } from './schedules/runner';
 import { handleDashboardSummary } from './dashboard/summary';
@@ -123,6 +123,8 @@ async function handleProjectRoutes(
   if (path === '/schedules' && method === 'GET') return handleListPlans(request, env, user);
   if (path === '/schedules' && method === 'POST') return handleCreatePlan(request, env, user);
 
+  if (path === '/schedules/voice-options' && method === 'GET') return handleVoiceOptions();
+
   if ((m = route(path, `/schedules/${ID}`))) {
     if (method === 'GET') return handleGetPlan(request, env, user, m[1]);
     if (method === 'PUT') return handleUpdatePlan(request, env, user, m[1]);
@@ -130,6 +132,9 @@ async function handleProjectRoutes(
   }
   if ((m = route(path, `/schedules/${ID}/status`)) && method === 'POST') {
     return handleSetPlanStatus(request, env, user, m[1]);
+  }
+  if ((m = route(path, `/schedules/${ID}/voice-settings`)) && method === 'PUT') {
+    return handleSaveVoiceSettings(request, env, user, m[1]);
   }
   if ((m = route(path, `/schedules/${ID}/voice-sample`))) {
     if (method === 'POST') return handleUploadVoiceSample(request, env, user, m[1]);

@@ -7,7 +7,10 @@ import {
   parseVariables, renderMessageText, unknownPlaceholders, validateVariables,
 } from '../whatsapp/variables';
 import { deleteCloneVoice, ensureCloneVoice } from './voice';
-import { DEFAULT_VOICE, sarvamLanguage, STOCK_VOICES, synthesize } from './tts';
+import { sarvamLanguage, synthesize } from './tts';
+import {
+  DEFAULT_VOICE, findSpeechLanguage, isStockVoice, SPEECH_LANGUAGES, STOCK_VOICES,
+} from './voices';
 
 type Env = RunnerEnv;
 
@@ -21,7 +24,7 @@ interface PlanRow {
   Id: string; OwnerUserId: string; ProjectId: string; Name: string;
   PlanType: 'BIRTHDAY' | 'ANNIVERSARY' | 'BROADCAST'; MessageText: string;
   SendTimeLocal: string; Timezone: string; BroadcastDate: string | null;
-  StockVoice: string; Status: string; VoiceSampleMediaId: string | null; SarvamVoiceId: string | null; VoiceSampleLanguage: string | null;
+  StockVoice: string; VoiceMode: string; SpeechLanguage: string | null; Status: string; VoiceSampleMediaId: string | null; SarvamVoiceId: string | null; VoiceSampleLanguage: string | null;
   TemplateName: string | null; TemplateLanguage: string | null;
   TemplateVariables: string | null;
   VoiceSampleFileName: string | null; VoiceConsentAtUtc: string | null;
@@ -36,7 +39,9 @@ const toDto = (p: PlanRow) => ({
   sendTime: p.SendTimeLocal,
   timezone: p.Timezone,
   broadcastDate: p.BroadcastDate,
-  stockVoice: p.StockVoice,
+  voiceMode: p.VoiceMode === 'custom' ? 'custom' : 'stock',
+  stockVoice: isStockVoice(p.StockVoice) ? p.StockVoice : DEFAULT_VOICE,
+  speechLanguage: p.SpeechLanguage,
   templateName: p.TemplateName,
   templateLanguage: p.TemplateLanguage,
   templateVariables: p.TemplateName ? parseVariables(p.TemplateVariables) : null,
@@ -72,7 +77,7 @@ function validTimezone(tz: string): boolean {
 
 interface PlanInput {
   name?: unknown; planType?: unknown; messageText?: unknown; sendTime?: unknown;
-  timezone?: unknown; broadcastDate?: unknown; stockVoice?: unknown;
+  timezone?: unknown; broadcastDate?: unknown;
   templateName?: unknown; templateLanguage?: unknown; templateVariables?: unknown;
   targets?: unknown;
 }
@@ -112,10 +117,6 @@ async function validatePlan(env: Env, owner: ProjectUser, b: PlanInput) {
     broadcastDate = b.broadcastDate;
   }
 
-  const stockVoice = typeof b.stockVoice === 'string' ? b.stockVoice : DEFAULT_VOICE;
-  if (!(STOCK_VOICES as readonly string[]).includes(stockVoice)) {
-    return { error: 'Unknown voice.' };
-  }
 
   const templateName = typeof b.templateName === 'string' ? b.templateName.trim() : '';
   if (templateName && !/^[a-z0-9_]{1,512}$/.test(templateName)) {
@@ -158,7 +159,7 @@ async function validatePlan(env: Env, owner: ProjectUser, b: PlanInput) {
   return {
     value: {
       name, planType: b.planType, messageText, sendTime: b.sendTime,
-      timezone: b.timezone, broadcastDate, stockVoice,
+      timezone: b.timezone, broadcastDate,
       templateName: templateName || null,
       templateLanguage: templateName ? (templateLanguage || 'en') : null,
       templateVariables: templateName ? JSON.stringify(vars.value) : null,
@@ -232,7 +233,7 @@ export async function handleCreatePlan(request: Request, env: Env, owner: Projec
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', ?, ?)`
       )
       .bind(id, owner.id, owner.projectId, value.name, value.planType, value.messageText,
-        value.sendTime, value.timezone, value.broadcastDate, value.stockVoice,
+        value.sendTime, value.timezone, value.broadcastDate, DEFAULT_VOICE,
         value.templateName, value.templateLanguage, value.templateVariables, now, now),
     ...targetStatements(db, id, value.targets),
     audit(db, request, owner.id, 'PLAN_CREATED', 'SchedulePlan', id),
@@ -259,12 +260,12 @@ export async function handleUpdatePlan(
     db
       .prepare(
         `UPDATE SchedulePlans SET Name = ?, PlanType = ?, MessageText = ?,
-           SendTimeLocal = ?, Timezone = ?, BroadcastDate = ?, StockVoice = ?,
+           SendTimeLocal = ?, Timezone = ?, BroadcastDate = ?,
            TemplateName = ?, TemplateLanguage = ?, TemplateVariables = ?, UpdatedAtUtc = ?
          WHERE Id = ?`
       )
       .bind(value.name, value.planType, value.messageText, value.sendTime,
-        value.timezone, value.broadcastDate, value.stockVoice,
+        value.timezone, value.broadcastDate,
         value.templateName, value.templateLanguage, value.templateVariables,
         new Date().toISOString(), id),
     db.prepare('DELETE FROM SchedulePlanTargets WHERE PlanId = ?').bind(id),
@@ -446,6 +447,67 @@ export async function handleDeleteVoiceSample(
   return noContent();
 }
 
+// ---- Voice settings ---------------------------------------------------------
+
+export function handleVoiceOptions() {
+  return json({
+    languages: SPEECH_LANGUAGES.map(l => ({
+      code: l.code, name: l.name, hasStockVoices: l.voiceTag !== null,
+    })),
+    voices: STOCK_VOICES.map(v => {
+      const lang = SPEECH_LANGUAGES.find(l => l.voiceTag === v.tag);
+      return { id: v.id, name: v.name, style: v.style, language: lang?.code ?? v.tag };
+    }),
+  });
+}
+
+function parseVoiceSettings(
+  b: { mode?: unknown; voice?: unknown; language?: unknown },
+  plan: PlanRow
+): { mode: 'stock' | 'custom'; voice: string; language: string } | { error: string } {
+  const mode = b.mode === 'custom' ? 'custom' : 'stock';
+  const language = typeof b.language === 'string' ? b.language : '';
+  if (!findSpeechLanguage(language)) return { error: 'Choose a language.' };
+
+  if (mode === 'custom') {
+    if (!plan.VoiceSampleMediaId) return { error: 'Upload a voice sample first.' };
+    return { mode, voice: plan.StockVoice, language };
+  }
+
+  const voice = typeof b.voice === 'string' ? b.voice : '';
+  const entry = STOCK_VOICES.find(v => v.id === voice);
+  const lang = findSpeechLanguage(language)!;
+  if (!entry || entry.tag !== lang.voiceTag) {
+    return { error: 'Choose a voice offered for the selected language.' };
+  }
+  return { mode, voice, language };
+}
+
+export async function handleSaveVoiceSettings(
+  request: Request, env: Env, owner: ProjectUser, id: string
+) {
+  const plan = await getPlan(env, owner, id);
+  if (!plan) return json({ message: 'Plan not found.' }, 404);
+
+  const body = await readJson<{ mode?: unknown; voice?: unknown; language?: unknown }>(request);
+  const parsed = parseVoiceSettings(body ?? {}, plan);
+  if ('error' in parsed) return json({ message: parsed.error }, 400);
+
+  const db = env.whatsapp_greeting_agent_db;
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE SchedulePlans SET VoiceMode = ?, StockVoice = ?, SpeechLanguage = ?,
+           UpdatedAtUtc = ? WHERE Id = ?`
+      )
+      .bind(parsed.mode, parsed.voice, parsed.language, new Date().toISOString(), id),
+    audit(db, request, owner.id, 'PLAN_VOICE_UPDATED', 'SchedulePlan', id,
+      { mode: parsed.mode, language: parsed.language }),
+  ]);
+
+  return json({ voiceMode: parsed.mode, stockVoice: parsed.voice, speechLanguage: parsed.language });
+}
+
 // ---- Preview, run, messages ----------------------------------------------
 
 export async function handlePreview(
@@ -454,7 +516,9 @@ export async function handlePreview(
   const plan = await getPlan(env, owner, id);
   if (!plan) return json({ message: 'Plan not found.' }, 404);
 
-  const body = await readJson<{ sampleName?: unknown }>(request);
+  const body = await readJson<{
+    sampleName?: unknown; mode?: unknown; voice?: unknown; language?: unknown;
+  }>(request);
   const name = typeof body?.sampleName === 'string' && body.sampleName.trim()
     ? body.sampleName.trim().slice(0, 50) : 'Asha';
 
@@ -467,8 +531,15 @@ export async function handlePreview(
   const spoken = 'text' in rendered ? rendered.text : plan.MessageText;
 
   try {
-    const cloneVoiceId = await ensureCloneVoice(env, plan);
-    const audio = await synthesize(env, spoken, plan.StockVoice, 'en', cloneVoiceId);
+    // Preview what is selected in the dialog, which may not be saved yet.
+    const selection = parseVoiceSettings(body ?? {}, plan);
+    if ('error' in selection) return json({ message: selection.error }, 400);
+
+    const cloneVoiceId = selection.mode === 'custom'
+      ? await ensureCloneVoice(env, plan) : null;
+    const audio = await synthesize(
+      env, spoken, selection.voice, selection.language, cloneVoiceId
+    );
     return new Response(audio.bytes, {
       headers: { 'Content-Type': audio.contentType, 'Cache-Control': 'no-store' },
     });

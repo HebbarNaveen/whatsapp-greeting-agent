@@ -1,19 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent,
-  DialogTitle, FormControlLabel, Paper, Stack, Table, TableBody, TableCell,
-  MenuItem, TableContainer, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent,
+  DialogTitle, Stack, Table, TableBody, TableCell,
+  Paper, TableContainer, TableHead, TableRow, Typography,
 } from '@mui/material';
 
-import { LANGUAGES, languageLabel } from '../models/languages';
+import VoiceSettings from './VoiceSettings';
 import { scheduleService } from '../services/scheduleService';
 import type {
   RunSummary, ScheduledMessage, SchedulePlanDetail,
 } from '../models/schedules';
-
-// Languages Sarvam can transcribe/speak.
-const SAMPLE_LANGUAGES = ['en', 'hi', 'bn', 'gu', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te'];
 
 interface Props {
   planId: string | null;
@@ -27,12 +24,8 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
   const [messages, setMessages] = useState<ScheduledMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [consent, setConsent] = useState(false);
-  const [sampleLanguage, setSampleLanguage] = useState('en');
-  const [sampleName, setSampleName] = useState('Asha');
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
 
   const fail = (err: unknown, fallback: string) =>
     setError(err instanceof Error ? err.message : fallback);
@@ -52,7 +45,7 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
 
   useEffect(() => {
     setPlan(null); setMessages([]); setError(null); setNotice(null);
-    setAudioUrl(null); setConsent(false);
+    setAudioUrl(null);
     void load();
   }, [load]);
 
@@ -68,12 +61,6 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
     try { await action(); } catch (err) { fail(err, 'Request failed.'); }
     finally { setBusy(null); }
   };
-
-  const handleUpload = (file: File) => run('upload', async () => {
-    await scheduleService.uploadVoiceSample(planId!, file, sampleLanguage);
-    setNotice('Voice sample saved. Messages will now be spoken in this voice.');
-    await load(); onChanged();
-  });
 
   const describe = (s: RunSummary) =>
     `${s.queued} queued, ${s.generated} audio generated, ${s.skipped} skipped, ` +
@@ -94,7 +81,7 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
               <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
                 <Chip size="small" label={plan.planType === 'BIRTHDAY' ? 'Birthday' : plan.planType === 'ANNIVERSARY' ? 'Anniversary' : `Broadcast ${plan.broadcastDate}`} />
                 <Chip size="small" label={`${plan.sendTime} ${plan.timezone}`} />
-                <Chip size="small" label={`Voice: ${plan.stockVoice}`} />
+                <Chip size="small" label={plan.voiceMode === 'custom' ? 'Voice: custom (cloned)' : `Voice: ${plan.stockVoice}`} />
                 <Chip size="small" variant="outlined" color={plan.templateName ? 'success' : 'default'}
                   label={plan.templateName
                     ? `WhatsApp template: ${plan.templateName} (${plan.templateLanguage ?? 'en'})`
@@ -108,84 +95,12 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
           )}
 
           {/* Voice */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>Voice</Typography>
-            <Alert severity={plan?.voiceSample ? 'success' : 'info'} sx={{ my: 1 }}>
-              {plan?.voiceSample ? (
-                <>
-                  <b>Cloned voice active.</b> Messages up to 1,000 characters are spoken in the
-                  voice from your sample (“{plan.voiceSample.fileName}”); longer messages use the
-                  stock voice (“{plan.stockVoice}”). Use a clear, single-speaker clip of about
-                  10–15 seconds. Removing the sample reverts to the stock voice.
-                </>
-              ) : (
-                <>
-                  Messages are spoken in the stock voice (“{plan?.stockVoice ?? 'shubh_enhi_ads'}”).
-                  Upload a voice sample (with consent) to have them spoken in that voice instead.
-                </>
-              )}
-            </Alert>
-
-            {!readOnly && (
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: 'center' }}>
-                <TextField size="small" label="Preview with name" value={sampleName}
-                  onChange={e => setSampleName(e.target.value)} />
-                <Button variant="outlined" disabled={busy !== null || !plan}
-                  onClick={() => void run('preview', async () => {
-                    play(await scheduleService.preview(planId!, sampleName));
-                  })}>
-                  {busy === 'preview' ? 'Generating…' : 'Preview voice'}
-                </Button>
-              </Stack>
-            )}
-
-            <Box sx={{ mt: 2 }}>
-              {plan?.voiceSample ? (
-                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Chip label={`Sample: ${plan.voiceSample.fileName ?? 'uploaded'} (${languageLabel(plan.voiceSample.language)})`} />
-                  <Button size="small" onClick={() => void run('sample', async () =>
-                    play(await scheduleService.voiceSample(planId!)))}>
-                    Play sample
-                  </Button>
-                  {!readOnly && (
-                    <Button size="small" color="error" onClick={() => void run('delete-sample', async () => {
-                      await scheduleService.deleteVoiceSample(planId!);
-                      await load(); onChanged();
-                    })}>
-                      Remove
-                    </Button>
-                  )}
-                </Stack>
-              ) : readOnly ? null : (
-                <Stack spacing={1}>
-                  <FormControlLabel
-                    control={<Checkbox checked={consent} onChange={e => setConsent(e.target.checked)} />}
-                    label="I have the right to use this voice and the speaker has consented." />
-                  <TextField select size="small" label="Language spoken in the sample"
-                    value={sampleLanguage} sx={{ maxWidth: 280 }}
-                    onChange={e => setSampleLanguage(e.target.value)}>
-                    {LANGUAGES.filter(l => SAMPLE_LANGUAGES.includes(l.code)).map(l => (
-                      <MenuItem key={l.code} value={l.code}>{l.name}</MenuItem>
-                    ))}
-                  </TextField>
-                  <Box>
-                    <Button variant="outlined" disabled={!consent || busy !== null}
-                      onClick={() => fileInput.current?.click()}>
-                      Upload a voice sample — WAV/MP3 recommended, 10–15 s, max 1 MB
-                    </Button>
-                    <input ref={fileInput} hidden type="file" accept="audio/*"
-                      onChange={e => {
-                        const file = e.target.files?.[0];
-                        e.target.value = '';
-                        if (file) void handleUpload(file);
-                      }} />
-                  </Box>
-                </Stack>
-              )}
-            </Box>
-
-            {audioUrl && <Box component="audio" controls autoPlay src={audioUrl} sx={{ mt: 2, width: '100%' }} />}
-          </Paper>
+          {plan && (
+            <VoiceSettings plan={plan} readOnly={readOnly} onAudio={play}
+              onError={setError} onNotice={setNotice}
+              onChanged={async () => { await load(); onChanged(); }} />
+          )}
+          {audioUrl && <Box component="audio" controls autoPlay src={audioUrl} sx={{ width: '100%' }} />}
 
           {/* Generated messages */}
           <Box>

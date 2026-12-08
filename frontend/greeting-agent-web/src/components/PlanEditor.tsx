@@ -39,7 +39,6 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   );
 }
 
-const VOICES = ['shubh_enhi_ads', 'shubh_hi_devotional', 'simran_en_customer'];
 
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const zones: string[] =
@@ -63,7 +62,6 @@ export default function PlanEditor({ open, planId, onClose, onSaved }: Props) {
   const [sendTime, setSendTime] = useState('09:00');
   const [timezone, setTimezone] = useState(browserZone);
   const [broadcastDate, setBroadcastDate] = useState(today());
-  const [stockVoice, setStockVoice] = useState('shubh_enhi_ads');
   const [sendOnWhatsApp, setSendOnWhatsApp] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [templateLanguage, setTemplateLanguage] = useState('en');
@@ -89,7 +87,6 @@ export default function PlanEditor({ open, planId, onClose, onSaved }: Props) {
         setSendTime(plan.sendTime);
         setTimezone(plan.timezone);
         setBroadcastDate(plan.broadcastDate ?? today());
-        setStockVoice(plan.stockVoice);
         setSendOnWhatsApp(Boolean(plan.templateName));
         setTemplateName(plan.templateName ?? '');
         setTemplateLanguage(plan.templateLanguage ?? 'en');
@@ -139,7 +136,7 @@ export default function PlanEditor({ open, planId, onClose, onSaved }: Props) {
     const input: PlanInput = {
       name: name.trim(), planType, messageText: messageText.trim(), sendTime,
       timezone, broadcastDate: planType === 'BROADCAST' ? broadcastDate : null,
-      stockVoice, templateName: whatsAppOn ? templateName.trim() : null,
+      templateName: whatsAppOn ? templateName.trim() : null,
       templateLanguage: whatsAppOn ? templateLanguage.trim() || 'en' : null,
       templateVariables: whatsAppOn ? variables : null,
       targets: targets.map(t => ({ type: t.type, id: t.id })),
@@ -226,8 +223,8 @@ export default function PlanEditor({ open, planId, onClose, onSaved }: Props) {
               </Typography>
             </Section>
 
-            <Section title="4. Message and voice"
-              hint="This text is spoken in the audio. Click a placeholder to insert it where your cursor is.">
+            <Section title="4. Message"
+              hint="This text is spoken in the audio (the voice and language are chosen when you open the plan). Click a placeholder to insert it where your cursor is.">
               <TextField label="Message text" required multiline minRows={3}
                 inputRef={messageRef} value={messageText}
                 onChange={e => setMessageText(e.target.value)}
@@ -245,11 +242,6 @@ export default function PlanEditor({ open, planId, onClose, onSaved }: Props) {
                 A recipient without a value the text needs (for example no place) is marked
                 Failed with a clear reason instead of being spoken blank.
               </Typography>
-              <TextField select label="Voice" value={stockVoice} sx={{ maxWidth: 280 }}
-                onChange={e => setStockVoice(e.target.value)}
-                helperText="Stock English voices only; custom voices are not supported yet.">
-                {VOICES.map(v => <MenuItem key={v} value={v}>{v}</MenuItem>)}
-              </TextField>
             </Section>
 
             <Section title="5. WhatsApp delivery"
@@ -313,7 +305,7 @@ export default function PlanEditor({ open, planId, onClose, onSaved }: Props) {
             </Section>
 
             <Typography variant="caption" color="text.secondary">
-              After saving, open the plan to preview the voice and activate it.
+              After saving, open the plan to choose the voice and language, preview it and activate the plan.
             </Typography>
           </Stack>
         </DialogContent>

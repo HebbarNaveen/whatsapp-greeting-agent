@@ -1,3 +1,5 @@
+import { DEFAULT_VOICE, findSpeechLanguage, isStockVoice } from './voices';
+
 /**
  * Text-to-speech via Sarvam AI (Bulbul) REST API.
  * https://docs.sarvam.ai/api-reference-docs/text-to-speech/convert
@@ -9,18 +11,6 @@ export const DEFAULT_TTS_MODEL = 'bulbul:v4-flash';
 const SARVAM_URL = 'https://api.sarvam.ai/text-to-speech';
 const SARVAM_CLONE_URL = 'https://api.sarvam.ai/voices/clone';
 const MAX_CLONE_CHARS = 1000;
-
-// bulbul:v4-flash speakers (<name>_<lang>_<style>); speakers are not shared across models.
-export const STOCK_VOICES = [
-  'shubh_enhi_ads', 'shubh_hi_devotional', 'simran_en_customer',
-] as const;
-export const DEFAULT_VOICE = 'shubh_enhi_ads';
-
-/** Recipient language code -> Sarvam language_code. */
-const SARVAM_LANGUAGES: Record<string, string> = {
-  en: 'en-IN', hi: 'hi-IN', bn: 'bn-IN', gu: 'gu-IN', kn: 'kn-IN', ml: 'ml-IN',
-  mr: 'mr-IN', or: 'od-IN', pa: 'pa-IN', ta: 'ta-IN', te: 'te-IN',
-};
 
 export interface TtsEnv {
   SARVAM_API_KEY?: string;
@@ -34,11 +24,12 @@ export interface SynthesizedAudio {
 
 /** Sarvam language_code for one of our language codes, or null if unsupported. */
 export function sarvamLanguage(language: string): string | null {
-  return SARVAM_LANGUAGES[language.split('-')[0].toLowerCase()] ?? null;
+  const l = language.toLowerCase();
+  return (findSpeechLanguage(l) ?? findSpeechLanguage(l.split('-')[0]))?.sarvam ?? null;
 }
 
 export function isSupportedLanguage(language: string): boolean {
-  return (language.split('-')[0].toLowerCase()) in SARVAM_LANGUAGES;
+  return sarvamLanguage(language) !== null;
 }
 
 export function isEnglish(language: string): boolean {
@@ -59,8 +50,8 @@ export async function synthesize(
 ): Promise<SynthesizedAudio> {
   if (!env.SARVAM_API_KEY) throw new Error('SARVAM_API_KEY is not configured.');
 
-  const voice = (STOCK_VOICES as readonly string[]).includes(speaker) ? speaker : DEFAULT_VOICE;
-  const target = SARVAM_LANGUAGES[language.split('-')[0].toLowerCase()] ?? 'en-IN';
+  const voice = isStockVoice(speaker) ? speaker : DEFAULT_VOICE;
+  const target = sarvamLanguage(language) ?? 'en-IN';
 
   // Cloned voice (from the plan's voice sample). The clone endpoint takes at
   // most 1000 characters; longer text uses the stock voice instead.

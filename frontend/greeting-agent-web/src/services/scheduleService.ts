@@ -1,6 +1,8 @@
 import { projectApi as api } from './projectApi';
 import type {
   PlanInput,
+  VoiceOptions,
+  VoiceSelection,
   RunSummary,
   ScheduledMessage,
   SchedulePlan,
@@ -43,8 +45,13 @@ export const scheduleService = {
 
   voiceSample: (id: string) => api.getBlob(`/schedules/${id}/voice-sample`),
 
-  preview: (id: string, sampleName: string) =>
-    api.postForBlob(`/schedules/${id}/preview`, { sampleName }),
+  preview: (id: string, body: { sampleName: string } & VoiceSelection) =>
+    api.postForBlob(`/schedules/${id}/preview`, body),
+
+  voiceOptions: () => api.get<VoiceOptions>('/schedules/voice-options'),
+
+  saveVoiceSettings: (id: string, selection: VoiceSelection) =>
+    api.put<unknown, VoiceSelection>(`/schedules/${id}/voice-settings`, selection),
 
   runNow: (id: string) =>
     api.post<RunSummary, Record<string, never>>(`/schedules/${id}/run-now`, {}),
