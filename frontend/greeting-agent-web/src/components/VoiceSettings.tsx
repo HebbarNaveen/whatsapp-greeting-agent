@@ -155,8 +155,8 @@ export default function VoiceSettings({
                       const file = e.target.files?.[0];
                       e.target.value = '';
                       if (file) void run('upload', async () => {
-                        await scheduleService.uploadVoiceSample(plan.id, file, sampleLanguage);
-                        onNotice('Voice sample saved. Preview it, then save the voice settings.');
+                        const res = await scheduleService.uploadVoiceSample(plan.id, file, sampleLanguage);
+                        onNotice(`Voice sample saved. ${res.warning ?? ''} Preview it, then save the voice settings.`.replace('  ', ' '));
                         await onChanged();
                       });
                     }} />

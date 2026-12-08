@@ -7,6 +7,7 @@ import {
   parseVariables, renderMessageText, unknownPlaceholders, validateVariables,
 } from '../whatsapp/variables';
 import { deleteCloneVoice, ensureCloneVoice } from './voice';
+import { checkSample } from './sampleCheck';
 import { sarvamLanguage, synthesize } from './tts';
 import {
   DEFAULT_VOICE, findSpeechLanguage, isStockVoice, SPEECH_LANGUAGES, STOCK_VOICES,
@@ -376,6 +377,9 @@ export async function handleUploadVoiceSample(
     return json({ message: 'Voice sample must be between 1 byte and 1 MB.' }, 413);
   }
 
+  const verdict = checkSample(bytes, contentType);
+  if (verdict.error) return json({ message: verdict.error }, 400);
+
   let fileName = 'voice-sample';
   try {
     fileName = decodeURIComponent(request.headers.get('X-File-Name') ?? fileName)
@@ -403,7 +407,7 @@ export async function handleUploadVoiceSample(
   }
   await deleteCloneVoice(env, plan.SarvamVoiceId);
 
-  return json({ fileName, consentAtUtc: now, language: sampleLanguage }, 201);
+  return json({ fileName, consentAtUtc: now, language: sampleLanguage, warning: verdict.warning }, 201);
 }
 
 export async function handleGetVoiceSample(

@@ -29,7 +29,7 @@ export const scheduleService = {
     ),
 
   uploadVoiceSample: (id: string, file: File, language: string) =>
-    api.upload<{ fileName: string; consentAtUtc: string; language: string }>(
+    api.upload<{ fileName: string; consentAtUtc: string; language: string; warning?: string }>(
       `/schedules/${id}/voice-sample`,
       file,
       {

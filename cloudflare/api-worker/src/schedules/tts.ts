@@ -61,7 +61,10 @@ export async function synthesize(
     form.append('text', text);
     form.append('language_code', target);
     form.append('output_audio_codec', 'wav');
-    const cloned = await fetch(SARVAM_CLONE_URL, {
+    // Verify the output against the text (ASR check) and speak numbers/dates properly.
+    form.append('enable_qc', 'true');
+    form.append('enable_text_normalization', 'true');
+    const cloned = await fetchWithRetry(SARVAM_CLONE_URL, {
       method: 'POST',
       headers: { 'api-subscription-key': env.SARVAM_API_KEY },
       body: form,
@@ -71,7 +74,7 @@ export async function synthesize(
     return toAudio(c.audio_b64 ?? c.audio);
   }
 
-  const response = await fetch(SARVAM_URL, {
+  const response = await fetchWithRetry(SARVAM_URL, {
     method: 'POST',
     headers: {
       'api-subscription-key': env.SARVAM_API_KEY,
@@ -92,6 +95,21 @@ export async function synthesize(
 
   const data = (await response.json()) as { audios?: string[] };
   return toAudio(data.audios?.[0]);
+}
+
+const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+
+/** fetch that retries transient Sarvam errors (429/5xx, network) with backoff. */
+async function fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
+  for (let i = 1; ; i++) {
+    try {
+      const response = await fetch(url, init);
+      if (!RETRYABLE.has(response.status) || i >= attempts) return response;
+    } catch (error) {
+      if (i >= attempts) throw error;
+    }
+    await new Promise(r => setTimeout(r, 500 * 2 ** (i - 1)));
+  }
 }
 
 function toAudio(b64: string | undefined): SynthesizedAudio {
