@@ -37,8 +37,8 @@ export function isEnglish(language: string): boolean {
 }
 
 /**
- * Synthesizes `text` as MP3 (plays in every browser; the recipient opens it
- * from a link). Unsupported languages fall back to English (en-IN); voices
+ * Synthesizes `text` as WAV (plays in every browser; the recipient opens it
+ * from a link), loudness-boosted. Unsupported languages fall back to English (en-IN); voices
  * saved from the old Aura model fall back to the default voice.
  */
 export async function synthesize(
@@ -60,7 +60,7 @@ export async function synthesize(
     form.append('voice_id', cloneVoiceId);
     form.append('text', text);
     form.append('language_code', target);
-    form.append('output_audio_codec', 'mp3');
+    form.append('output_audio_codec', 'wav');
     const cloned = await fetch(SARVAM_CLONE_URL, {
       method: 'POST',
       headers: { 'api-subscription-key': env.SARVAM_API_KEY },
@@ -82,7 +82,7 @@ export async function synthesize(
       language_code: target,
       speaker: voice,
       model: env.SARVAM_TTS_MODEL || DEFAULT_TTS_MODEL,
-      output_audio_codec: 'mp3',
+      output_audio_codec: 'wav',
     }),
   });
 
@@ -98,5 +98,65 @@ function toAudio(b64: string | undefined): SynthesizedAudio {
   if (!b64) throw new Error('Text-to-speech returned no audio.');
   const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   if (bytes.length === 0) throw new Error('Text-to-speech returned no audio.');
-  return { contentType: 'audio/mpeg', bytes };
+  return { contentType: 'audio/wav', bytes: boostLoudness(bytes) };
+}
+
+/** Target speech level (RMS, fraction of full scale) ≈ -14 dBFS. */
+const TARGET_RMS = 0.2;
+const MAX_GAIN = 8;
+/** Samples above this (fraction of full scale) are soft-limited, never hard-clipped. */
+const KNEE = 0.6;
+const CEILING = 0.98;
+
+/**
+ * Raises a 16-bit PCM WAV to a consistent, loud level: gain towards TARGET_RMS
+ * followed by a soft limiter so peaks don't clip. Returns the input unchanged
+ * if it isn't 16-bit PCM WAV.
+ */
+export function boostLoudness(wav: Uint8Array): Uint8Array {
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  const tag = (o: number) => String.fromCharCode(...wav.subarray(o, o + 4));
+  if (wav.length < 44 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return wav;
+
+  let bits = 0;
+  let format = 0;
+  let dataStart = -1;
+  let dataEnd = wav.length;
+  for (let o = 12; o + 8 <= wav.length;) {
+    const id = tag(o);
+    const size = view.getUint32(o + 4, true);
+    if (id === 'fmt ') {
+      format = view.getUint16(o + 8, true);
+      bits = view.getUint16(o + 22, true);
+    } else if (id === 'data') {
+      dataStart = o + 8;
+      dataEnd = Math.min(wav.length, dataStart + size);
+      break;
+    }
+    o += 8 + size + (size & 1);
+  }
+  if (dataStart < 0 || bits !== 16 || (format !== 1 && format !== 0xfffe)) return wav;
+
+  const n = (dataEnd - dataStart) >> 1;
+  if (n === 0) return wav;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const x = view.getInt16(dataStart + 2 * i, true) / 32768;
+    sum += x * x;
+  }
+  const rms = Math.sqrt(sum / n);
+  if (rms < 1e-4) return wav; // silence
+  const gain = Math.min(MAX_GAIN, TARGET_RMS / rms);
+  if (gain <= 1.05) return wav;
+
+  const out = wav.slice();
+  const ov = new DataView(out.buffer);
+  const range = CEILING - KNEE;
+  for (let i = 0; i < n; i++) {
+    const y = (view.getInt16(dataStart + 2 * i, true) / 32768) * gain;
+    const a = Math.abs(y);
+    const limited = a <= KNEE ? a : KNEE + range * Math.tanh((a - KNEE) / range);
+    ov.setInt16(dataStart + 2 * i, Math.round(Math.sign(y) * limited * 32767), true);
+  }
+  return out;
 }

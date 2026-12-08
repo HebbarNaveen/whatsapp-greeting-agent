@@ -25,6 +25,7 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioName, setAudioName] = useState('greeting');
   const [busy, setBusy] = useState<string | null>(null);
 
   const fail = (err: unknown, fallback: string) =>
@@ -51,10 +52,14 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
 
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
 
-  const play = (blob: Blob) => setAudioUrl(prev => {
-    if (prev) URL.revokeObjectURL(prev);
-    return URL.createObjectURL(blob);
-  });
+  const play = (blob: Blob, name = 'greeting') => {
+    const ext = blob.type.includes('wav') ? 'wav' : blob.type.includes('mpeg') ? 'mp3' : 'audio';
+    setAudioName(`${name.replace(/[^\w.-]+/g, '_')}.${ext}`);
+    setAudioUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(blob);
+    });
+  };
 
   const run = async (key: string, action: () => Promise<void>) => {
     setBusy(key); setError(null); setNotice(null);
@@ -100,7 +105,14 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
               onError={setError} onNotice={setNotice}
               onChanged={async () => { await load(); onChanged(); }} />
           )}
-          {audioUrl && <Box component="audio" controls autoPlay src={audioUrl} sx={{ width: '100%' }} />}
+          {audioUrl && (
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <Box component="audio" controls autoPlay src={audioUrl} sx={{ flex: 1, minWidth: 0 }} />
+              <Button size="small" variant="outlined" component="a" href={audioUrl} download={audioName}>
+                Download
+              </Button>
+            </Stack>
+          )}
 
           {/* Generated messages */}
           <Box>
@@ -197,8 +209,21 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
                         )}
                         {m.hasAudio && (
                           <Button size="small" onClick={() => void run('audio', async () =>
-                            play(await scheduleService.messageAudio(planId!, m.id)))}>
+                            play(await scheduleService.messageAudio(planId!, m.id), `greeting-${m.recipient}`))}>
                             Play
+                          </Button>
+                        )}
+                        {m.hasAudio && (
+                          <Button size="small" disabled={busy !== null} onClick={() => void run('audio', async () => {
+                            const blob = await scheduleService.messageAudio(planId!, m.id);
+                            const ext = blob.type.includes('mpeg') ? 'mp3' : 'wav';
+                            const a = document.createElement('a');
+                            a.href = URL.createObjectURL(blob);
+                            a.download = `greeting-${m.recipient.replace(/[^\w.-]+/g, '_')}.${ext}`;
+                            a.click();
+                            setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+                          })}>
+                            Download
                           </Button>
                         )}
                       </TableCell>
