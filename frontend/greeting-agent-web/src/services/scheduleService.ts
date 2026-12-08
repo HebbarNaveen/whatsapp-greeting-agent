@@ -26,14 +26,15 @@ export const scheduleService = {
       { status }
     ),
 
-  uploadVoiceSample: (id: string, file: File) =>
-    api.upload<{ fileName: string; consentAtUtc: string }>(
+  uploadVoiceSample: (id: string, file: File, language: string) =>
+    api.upload<{ fileName: string; consentAtUtc: string; language: string }>(
       `/schedules/${id}/voice-sample`,
       file,
       {
         'Content-Type': file.type,
         'X-File-Name': encodeURIComponent(file.name),
         'X-Voice-Consent': 'true',
+        'X-Voice-Language': language,
       }
     ),
 

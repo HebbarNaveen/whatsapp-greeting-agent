@@ -3,13 +3,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent,
   DialogTitle, FormControlLabel, Paper, Stack, Table, TableBody, TableCell,
-  TableContainer, TableHead, TableRow, TextField, Typography,
+  MenuItem, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 
+import { LANGUAGES, languageLabel } from '../models/languages';
 import { scheduleService } from '../services/scheduleService';
 import type {
   RunSummary, ScheduledMessage, SchedulePlanDetail,
 } from '../models/schedules';
+
+// Languages Sarvam can transcribe/speak.
+const SAMPLE_LANGUAGES = ['en', 'hi', 'bn', 'gu', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te'];
 
 interface Props {
   planId: string | null;
@@ -24,6 +28,7 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [consent, setConsent] = useState(false);
+  const [sampleLanguage, setSampleLanguage] = useState('en');
   const [sampleName, setSampleName] = useState('Asha');
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -65,8 +70,8 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
   };
 
   const handleUpload = (file: File) => run('upload', async () => {
-    await scheduleService.uploadVoiceSample(planId!, file);
-    setNotice('Voice sample saved. Note: it is stored only and is not used for audio generation yet.');
+    await scheduleService.uploadVoiceSample(planId!, file, sampleLanguage);
+    setNotice('Voice sample saved. Messages will now be spoken in this voice.');
     await load(); onChanged();
   });
 
@@ -105,11 +110,20 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
           {/* Voice */}
           <Paper variant="outlined" sx={{ p: 2 }}>
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>Voice</Typography>
-            <Alert severity="warning" sx={{ my: 1 }}>
-              <b>Custom voice is not supported yet.</b> All messages are spoken in the
-              selected <b>stock English voice</b> (“{plan?.stockVoice ?? 'luna'}”). A sample you
-              upload is only stored with this plan, and it does <b>not</b> change how
-              messages sound. Voice cloning needs a separate provider and is planned for later.
+            <Alert severity={plan?.voiceSample ? 'success' : 'info'} sx={{ my: 1 }}>
+              {plan?.voiceSample ? (
+                <>
+                  <b>Cloned voice active.</b> Messages up to 1,000 characters are spoken in the
+                  voice from your sample (“{plan.voiceSample.fileName}”); longer messages use the
+                  stock voice (“{plan.stockVoice}”). Use a clear, single-speaker clip of about
+                  10–15 seconds. Removing the sample reverts to the stock voice.
+                </>
+              ) : (
+                <>
+                  Messages are spoken in the stock voice (“{plan?.stockVoice ?? 'shubh_enhi_ads'}”).
+                  Upload a voice sample (with consent) to have them spoken in that voice instead.
+                </>
+              )}
             </Alert>
 
             {!readOnly && (
@@ -128,7 +142,7 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
             <Box sx={{ mt: 2 }}>
               {plan?.voiceSample ? (
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Chip label={`Sample (stored, not used): ${plan.voiceSample.fileName ?? 'uploaded'}`} />
+                  <Chip label={`Sample: ${plan.voiceSample.fileName ?? 'uploaded'} (${languageLabel(plan.voiceSample.language)})`} />
                   <Button size="small" onClick={() => void run('sample', async () =>
                     play(await scheduleService.voiceSample(planId!)))}>
                     Play sample
@@ -147,10 +161,17 @@ export default function PlanDetail({ planId, readOnly = false, onClose, onChange
                   <FormControlLabel
                     control={<Checkbox checked={consent} onChange={e => setConsent(e.target.checked)} />}
                     label="I have the right to use this voice and the speaker has consented." />
+                  <TextField select size="small" label="Language spoken in the sample"
+                    value={sampleLanguage} sx={{ maxWidth: 280 }}
+                    onChange={e => setSampleLanguage(e.target.value)}>
+                    {LANGUAGES.filter(l => SAMPLE_LANGUAGES.includes(l.code)).map(l => (
+                      <MenuItem key={l.code} value={l.code}>{l.name}</MenuItem>
+                    ))}
+                  </TextField>
                   <Box>
                     <Button variant="outlined" disabled={!consent || busy !== null}
                       onClick={() => fileInput.current?.click()}>
-                      Store a voice sample (not used yet) — MP3/WAV/OGG/M4A, max 1 MB
+                      Upload a voice sample — WAV/MP3 recommended, 10–15 s, max 1 MB
                     </Button>
                     <input ref={fileInput} hidden type="file" accept="audio/*"
                       onChange={e => {

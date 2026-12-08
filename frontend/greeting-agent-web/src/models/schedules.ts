@@ -36,7 +36,9 @@ export interface SchedulePlan {
   templateLanguage: string | null;
   templateVariables: TemplateVariable[] | null;
   status: PlanStatus;
-  voiceSample: { fileName: string | null; consentAtUtc: string | null } | null;
+  voiceSample: {
+    fileName: string | null; consentAtUtc: string | null; language: string;
+  } | null;
   createdAtUtc: string;
   createdBy: string | null;
 }

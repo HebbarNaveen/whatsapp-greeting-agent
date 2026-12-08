@@ -1,5 +1,6 @@
 import { deleteMedia, putMedia, type MediaEnv } from '../media/store';
-import { isEnglish, synthesize, type TtsEnv } from './tts';
+import { ensureCloneVoice } from './voice';
+import { isSupportedLanguage, synthesize, type TtsEnv } from './tts';
 import { renderMessageText } from '../whatsapp/variables';
 import { sendPlanMessages, emptySendSummary, type SenderEnv } from '../whatsapp/sender';
 
@@ -18,6 +19,9 @@ interface PlanRow {
   Timezone: string;
   BroadcastDate: string | null;
   StockVoice: string;
+  VoiceSampleMediaId?: string | null;
+  VoiceSampleLanguage?: string | null;
+  SarvamVoiceId?: string | null;
   Name: string;
   TemplateName: string | null;
   TemplateLanguage: string | null;
@@ -168,13 +172,14 @@ async function generatePending(
     .all<{ Id: string; RenderedText: string; PreferredLanguage: string }>();
 
   const cache = new Map<string, { id: string }>();
+  let cloneVoiceId: string | null | undefined;
 
   for (const m of pending.results) {
     const now = new Date().toISOString();
 
-    // The voice model is English-only: other languages fall back to English
-    // and the message records that fact.
-    const note = isEnglish(m.PreferredLanguage)
+    // Languages Sarvam does not cover fall back to English and the message
+    // records that fact.
+    const note = isSupportedLanguage(m.PreferredLanguage)
       ? null
       : `Generated in English (voice not available for recipient language: ${m.PreferredLanguage}).`;
 
@@ -194,15 +199,19 @@ async function generatePending(
     if (claim.meta.changes === 0) continue;
 
     try {
-      let mediaId = cache.get(m.RenderedText)?.id;
+      const cacheKey = `${m.PreferredLanguage}\n${m.RenderedText}`;
+      let mediaId = cache.get(cacheKey)?.id;
 
       if (!mediaId) {
         budget.remaining--;
-        const audio = await synthesize(env, m.RenderedText, plan.StockVoice);
+        cloneVoiceId ??= await ensureCloneVoice(env, plan);
+        const audio = await synthesize(
+          env, m.RenderedText, plan.StockVoice, m.PreferredLanguage, cloneVoiceId
+        );
         mediaId = await putMedia(
           env, plan.OwnerUserId, 'generated-audio', audio.contentType, audio.bytes
         );
-        cache.set(m.RenderedText, { id: mediaId });
+        cache.set(cacheKey, { id: mediaId });
       }
 
       await db
@@ -346,7 +355,7 @@ export async function runDuePlans(env: RunnerEnv): Promise<void> {
     .prepare(
       `SELECT s.Id, s.OwnerUserId, s.ProjectId, s.PlanType, s.MessageText,
               s.SendTimeLocal, s.Timezone, s.BroadcastDate, s.StockVoice,
-              s.Name, s.TemplateName, s.TemplateLanguage, s.TemplateVariables
+              s.VoiceSampleMediaId, s.VoiceSampleLanguage, s.SarvamVoiceId, s.Name, s.TemplateName, s.TemplateLanguage, s.TemplateVariables
        FROM SchedulePlans s INNER JOIN Projects p ON p.Id = s.ProjectId
        WHERE s.Status = 'Active' AND p.IsActive = 1`
     )

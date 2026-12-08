@@ -6,7 +6,8 @@ import { sendOneMessage } from '../whatsapp/sender';
 import {
   parseVariables, renderMessageText, unknownPlaceholders, validateVariables,
 } from '../whatsapp/variables';
-import { STOCK_VOICES, synthesize } from './tts';
+import { deleteCloneVoice, ensureCloneVoice } from './voice';
+import { DEFAULT_VOICE, sarvamLanguage, STOCK_VOICES, synthesize } from './tts';
 
 type Env = RunnerEnv;
 
@@ -20,7 +21,7 @@ interface PlanRow {
   Id: string; OwnerUserId: string; ProjectId: string; Name: string;
   PlanType: 'BIRTHDAY' | 'ANNIVERSARY' | 'BROADCAST'; MessageText: string;
   SendTimeLocal: string; Timezone: string; BroadcastDate: string | null;
-  StockVoice: string; Status: string; VoiceSampleMediaId: string | null;
+  StockVoice: string; Status: string; VoiceSampleMediaId: string | null; SarvamVoiceId: string | null; VoiceSampleLanguage: string | null;
   TemplateName: string | null; TemplateLanguage: string | null;
   TemplateVariables: string | null;
   VoiceSampleFileName: string | null; VoiceConsentAtUtc: string | null;
@@ -41,7 +42,10 @@ const toDto = (p: PlanRow) => ({
   templateVariables: p.TemplateName ? parseVariables(p.TemplateVariables) : null,
   status: p.Status,
   voiceSample: p.VoiceSampleMediaId
-    ? { fileName: p.VoiceSampleFileName, consentAtUtc: p.VoiceConsentAtUtc }
+    ? {
+        fileName: p.VoiceSampleFileName, consentAtUtc: p.VoiceConsentAtUtc,
+        language: p.VoiceSampleLanguage ?? 'en',
+      }
     : null,
   createdAtUtc: p.CreatedAtUtc,
   createdBy: p.CreatedByName ?? null,
@@ -108,7 +112,7 @@ async function validatePlan(env: Env, owner: ProjectUser, b: PlanInput) {
     broadcastDate = b.broadcastDate;
   }
 
-  const stockVoice = typeof b.stockVoice === 'string' ? b.stockVoice : 'luna';
+  const stockVoice = typeof b.stockVoice === 'string' ? b.stockVoice : DEFAULT_VOICE;
   if (!(STOCK_VOICES as readonly string[]).includes(stockVoice)) {
     return { error: 'Unknown voice.' };
   }
@@ -293,6 +297,7 @@ export async function handleDeletePlan(
   if (plan.VoiceSampleMediaId) {
     await deleteMedia(env, plan.OwnerUserId, 'voice-sample', plan.VoiceSampleMediaId);
   }
+  await deleteCloneVoice(env, plan.SarvamVoiceId);
 
   await db.batch([
     db.prepare('DELETE FROM SchedulePlans WHERE Id = ?').bind(id),
@@ -350,6 +355,11 @@ export async function handleUploadVoiceSample(
     );
   }
 
+  const sampleLanguage = (request.headers.get('X-Voice-Language') ?? '').trim().toLowerCase();
+  if (!sampleLanguage || !sarvamLanguage(sampleLanguage)) {
+    return json({ message: 'Choose the language spoken in the voice sample.' }, 400);
+  }
+
   const contentType = (request.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
   if (!SAMPLE_TYPES.includes(contentType)) {
     return json({ message: 'Unsupported audio type. Use MP3, WAV, OGG, M4A or WebM.' }, 415);
@@ -379,9 +389,10 @@ export async function handleUploadVoiceSample(
     db
       .prepare(
         `UPDATE SchedulePlans SET VoiceSampleMediaId = ?, VoiceSampleFileName = ?,
-           VoiceConsentAtUtc = ?, UpdatedAtUtc = ? WHERE Id = ?`
+           VoiceConsentAtUtc = ?, VoiceSampleLanguage = ?, SarvamVoiceId = NULL,
+           UpdatedAtUtc = ? WHERE Id = ?`
       )
-      .bind(mediaId, fileName, now, now, id),
+      .bind(mediaId, fileName, now, sampleLanguage, now, id),
     audit(db, request, owner.id, 'VOICE_SAMPLE_UPLOADED', 'SchedulePlan', id,
       { sizeBytes: bytes.length }),
   ]);
@@ -389,8 +400,9 @@ export async function handleUploadVoiceSample(
   if (plan.VoiceSampleMediaId) {
     await deleteMedia(env, plan.OwnerUserId, 'voice-sample', plan.VoiceSampleMediaId);
   }
+  await deleteCloneVoice(env, plan.SarvamVoiceId);
 
-  return json({ fileName, consentAtUtc: now }, 201);
+  return json({ fileName, consentAtUtc: now, language: sampleLanguage }, 201);
 }
 
 export async function handleGetVoiceSample(
@@ -418,12 +430,14 @@ export async function handleDeleteVoiceSample(
   if (plan.VoiceSampleMediaId) {
     await deleteMedia(env, plan.OwnerUserId, 'voice-sample', plan.VoiceSampleMediaId);
   }
+  await deleteCloneVoice(env, plan.SarvamVoiceId);
 
   await db.batch([
     db
       .prepare(
         `UPDATE SchedulePlans SET VoiceSampleMediaId = NULL, VoiceSampleFileName = NULL,
-           VoiceConsentAtUtc = NULL, UpdatedAtUtc = ? WHERE Id = ?`
+           VoiceConsentAtUtc = NULL, VoiceSampleLanguage = NULL, SarvamVoiceId = NULL,
+           UpdatedAtUtc = ? WHERE Id = ?`
       )
       .bind(new Date().toISOString(), id),
     audit(db, request, owner.id, 'VOICE_SAMPLE_DELETED', 'SchedulePlan', id),
@@ -453,7 +467,8 @@ export async function handlePreview(
   const spoken = 'text' in rendered ? rendered.text : plan.MessageText;
 
   try {
-    const audio = await synthesize(env, spoken, plan.StockVoice);
+    const cloneVoiceId = await ensureCloneVoice(env, plan);
+    const audio = await synthesize(env, spoken, plan.StockVoice, 'en', cloneVoiceId);
     return new Response(audio.bytes, {
       headers: { 'Content-Type': audio.contentType, 'Cache-Control': 'no-store' },
     });

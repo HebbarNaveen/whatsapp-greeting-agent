@@ -39,7 +39,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   );
 }
 
-const VOICES = ['luna', 'asteria', 'athena', 'hera', 'orion', 'arcas', 'apollo', 'zeus'];
+const VOICES = ['shubh_enhi_ads', 'shubh_hi_devotional', 'simran_en_customer'];
 
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const zones: string[] =
@@ -63,7 +63,7 @@ export default function PlanEditor({ open, planId, onClose, onSaved }: Props) {
   const [sendTime, setSendTime] = useState('09:00');
   const [timezone, setTimezone] = useState(browserZone);
   const [broadcastDate, setBroadcastDate] = useState(today());
-  const [stockVoice, setStockVoice] = useState('luna');
+  const [stockVoice, setStockVoice] = useState('shubh_enhi_ads');
   const [sendOnWhatsApp, setSendOnWhatsApp] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [templateLanguage, setTemplateLanguage] = useState('en');

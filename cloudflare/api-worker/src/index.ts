@@ -45,7 +45,10 @@ export interface Env {
   JWT_PRIVATE_KEY_BASE64: string;
   JWT_PUBLIC_KEY_BASE64: string;
   whatsapp_greeting_agent_db: D1Database;
-  AI: Ai;
+  /** Sarvam AI API key (wrangler secret) for text-to-speech. */
+  SARVAM_API_KEY?: string;
+  /** Optional Sarvam TTS model override, e.g. bulbul:v3. */
+  SARVAM_TTS_MODEL?: string;
   /** Optional R2 bucket; D1 is used for media when not bound. */
   MEDIA?: R2Bucket;
   /** Base64 32-byte key used to encrypt stored WhatsApp access tokens. */
