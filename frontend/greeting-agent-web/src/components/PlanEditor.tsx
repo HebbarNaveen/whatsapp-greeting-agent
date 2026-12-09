@@ -8,6 +8,7 @@ import {
 
 import { recipientService } from '../services/recipientService';
 import { scheduleService } from '../services/scheduleService';
+import { NO_FILTERS } from '../models/recipients';
 import type { Recipient, RecipientGroup } from '../models/recipients';
 import {
   DEFAULT_VARIABLES, VARIABLE_LABELS,
@@ -104,7 +105,7 @@ export default function PlanEditor({ open, planId, onClose, onSaved }: Props) {
   }, [open, planId]);
 
   const searchRecipients = (q: string) => {
-    void recipientService.list(1, 20, q).then(r => setFound(r.recipients)).catch(() => undefined);
+    void recipientService.list(1, 20, { ...NO_FILTERS, q }).then(r => setFound(r.recipients)).catch(() => undefined);
   };
 
   useEffect(() => { if (open) searchRecipients(''); }, [open]);

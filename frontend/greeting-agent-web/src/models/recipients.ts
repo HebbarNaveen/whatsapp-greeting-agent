@@ -16,6 +16,19 @@ export interface Recipient {
   createdAtUtc: string;
 }
 
+export interface RecipientFilters {
+  q: string;
+  gender: string;   // '' | male | female | other | unspecified
+  language: string; // '' | language code
+  consent: string;  // '' | opted_in | unconfirmed | opted_out
+  ageMin: string;
+  ageMax: string;
+}
+
+export const NO_FILTERS: RecipientFilters = {
+  q: '', gender: '', language: '', consent: '', ageMin: '', ageMax: '',
+};
+
 export interface RecipientsResponse {
   recipients: Recipient[];
   pagination: Pagination;

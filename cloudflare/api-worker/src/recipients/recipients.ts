@@ -46,17 +46,35 @@ function toDto(r: RecipientRow) {
   };
 }
 
-export async function handleListRecipients(
-  request: Request, env: Env, owner: ProjectUser
-): Promise<Response> {
-  const url = new URL(request.url);
-  const { page, pageSize, offset } = pagination(url);
-  const q = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100);
-  const groupId = url.searchParams.get('groupId');
+/** Filters shared by the recipients list and "add all matching to group". */
+export interface RecipientFilters {
+  q?: unknown; groupId?: unknown; gender?: unknown; language?: unknown;
+  consent?: unknown; ageMin?: unknown; ageMax?: unknown;
+}
 
+/** Date (YYYY-MM-DD, UTC) that falls `years` years before today. */
+function yearsAgo(years: number): string {
+  const d = new Date();
+  d.setUTCFullYear(d.getUTCFullYear() - years);
+  return d.toISOString().slice(0, 10);
+}
+
+function str(v: unknown, max = 100): string {
+  return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+
+function ageBound(v: unknown): number | null {
+  const s = typeof v === 'number' ? String(v) : str(v, 4);
+  if (s === '') return null;
+  const n = Number(s);
+  return Number.isInteger(n) && n >= 0 && n <= 150 ? n : null;
+}
+
+export function buildRecipientWhere(projectId: string, f: RecipientFilters) {
   const where = ['r.ProjectId = ?'];
-  const params: unknown[] = [owner.projectId];
+  const params: unknown[] = [projectId];
 
+  const q = str(f.q).toLowerCase();
   if (q) {
     where.push(
       `(LOWER(r.Name) LIKE ? ESCAPE '\\' OR r.MobileE164 LIKE ? ESCAPE '\\'
@@ -65,14 +83,62 @@ export async function handleListRecipients(
     const like = `%${q.replace(/[\\%_]/g, m => '\\' + m)}%`;
     params.push(like, like, like);
   }
+
+  const groupId = str(f.groupId);
   if (groupId) {
     where.push(
       `r.Id IN (SELECT m.RecipientId FROM RecipientGroupMembers m
                 INNER JOIN RecipientGroups g ON g.Id = m.GroupId
                 WHERE m.GroupId = ? AND g.ProjectId = ?)`
     );
-    params.push(groupId, owner.projectId);
+    params.push(groupId, projectId);
   }
+
+  const gender = str(f.gender).toLowerCase();
+  if (gender === 'unspecified') where.push("(r.Gender IS NULL OR r.Gender = '')");
+  else if (gender) { where.push('LOWER(r.Gender) = ?'); params.push(gender); }
+
+  const language = str(f.language);
+  if (language) { where.push('r.PreferredLanguage = ?'); params.push(language); }
+
+  const consent = str(f.consent);
+  if (consent === 'opted_in') {
+    where.push('r.OptInConfirmedAtUtc IS NOT NULL AND r.OptedOutAtUtc IS NULL');
+  } else if (consent === 'unconfirmed') {
+    where.push('r.OptInConfirmedAtUtc IS NULL AND r.OptedOutAtUtc IS NULL');
+  } else if (consent === 'opted_out') {
+    where.push('r.OptedOutAtUtc IS NOT NULL');
+  }
+
+  // Age is derived from DateOfBirth: age >= n  <=>  DOB <= today - n years.
+  const ageMin = ageBound(f.ageMin);
+  const ageMax = ageBound(f.ageMax);
+  if (ageMin !== null) {
+    where.push('r.DateOfBirth IS NOT NULL AND r.DateOfBirth <= ?');
+    params.push(yearsAgo(ageMin));
+  }
+  if (ageMax !== null) {
+    where.push('r.DateOfBirth IS NOT NULL AND r.DateOfBirth > ?');
+    params.push(yearsAgo(ageMax + 1));
+  }
+
+  return { where, params };
+}
+
+export async function handleListRecipients(
+  request: Request, env: Env, owner: ProjectUser
+): Promise<Response> {
+  const url = new URL(request.url);
+  const { page, pageSize, offset } = pagination(url);
+  const { where, params } = buildRecipientWhere(owner.projectId, {
+    q: url.searchParams.get('q'),
+    groupId: url.searchParams.get('groupId'),
+    gender: url.searchParams.get('gender'),
+    language: url.searchParams.get('language'),
+    consent: url.searchParams.get('consent'),
+    ageMin: url.searchParams.get('ageMin'),
+    ageMax: url.searchParams.get('ageMax'),
+  });
 
   const result = await env.whatsapp_greeting_agent_db
     .prepare(

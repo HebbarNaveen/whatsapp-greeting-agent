@@ -12,7 +12,8 @@ import EditOutlined from '@mui/icons-material/EditOutlined';
 import { recipientService } from '../services/recipientService';
 import { readRecipientsWorkbook } from '../services/spreadsheet';
 import { LANGUAGES, languageLabel } from '../models/languages';
-import type { ImportResult, Recipient, RecipientGroup } from '../models/recipients';
+import { NO_FILTERS } from '../models/recipients';
+import type { ImportResult, Recipient, RecipientFilters, RecipientGroup } from '../models/recipients';
 
 const PAGE_SIZE = 20;
 
@@ -39,7 +40,7 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [groups, setGroups] = useState<RecipientGroup[]>([]);
   const [groupId, setGroupId] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<RecipientFilters>(NO_FILTERS);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -75,14 +76,20 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
 
   const loadRecipients = useCallback(async () => {
     try {
-      const result = await recipientService.list(page, PAGE_SIZE, query, groupId);
+      const result = await recipientService.list(page, PAGE_SIZE, filters, groupId);
       setRecipients(result.recipients);
       setHasMore(result.pagination.hasMore);
       setSelected(new Set());
     } catch (err) {
       fail(err, 'Unable to load recipients.');
     }
-  }, [page, query, groupId]);
+  }, [page, filters, groupId]);
+
+  const setFilter = (key: keyof RecipientFilters, value: string) => {
+    setFilters(prev => ({ ...prev, [key]: value }));
+    setPage(1);
+  };
+  const activeFilterCount = Object.values(filters).filter(Boolean).length;
 
   useEffect(() => { void loadGroups(); }, [loadGroups]);
   useEffect(() => { void loadRecipients(); }, [loadRecipients]);
@@ -121,7 +128,7 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
     if (!addTarget) return;
     setError(null);
     try {
-      const { added } = await recipientService.addAllToGroup(addTarget, query, groupId);
+      const { added } = await recipientService.addAllToGroup(addTarget, filters, groupId);
       const target = groups.find(g => g.id === addTarget)?.name ?? 'the group';
       setNotice(`${added} recipient(s) added to "${target}".`);
       setSelected(new Set());
@@ -258,7 +265,7 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
   const toggleAllOnPage = () =>
     setSelected(allOnPageSelected ? new Set() : new Set(recipients.map(r => r.id)));
   const filterLabel = [
-    query ? `matching “${query}”` : '',
+    activeFilterCount > 0 ? 'matching filters' : '',
     groupId ? `in “${groups.find(g => g.id === groupId)?.name ?? 'group'}”` : '',
   ].filter(Boolean).join(' ') || 'in this project';
 
@@ -344,10 +351,44 @@ export default function RecipientsPanel({ readOnly = false }: { readOnly?: boole
         </Paper>
 
         <Box sx={{ flexGrow: 1, width: '100%' }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
-            <TextField size="small" placeholder="Search name, mobile or place" value={query}
-              onChange={e => { setQuery(e.target.value); setPage(1); }}
-              sx={{ flexGrow: 1 }} />
+          <Stack direction="row" useFlexGap spacing={1.5}
+            sx={{ mb: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+            <TextField size="small" placeholder="Search name, mobile or place" value={filters.q}
+              onChange={e => setFilter('q', e.target.value)}
+              sx={{ flexGrow: 1, minWidth: 220 }} />
+            <TextField select size="small" label="Gender" value={filters.gender}
+              onChange={e => setFilter('gender', e.target.value)} sx={{ minWidth: 130 }}>
+              <MenuItem value="">Any</MenuItem>
+              <MenuItem value="male">Male</MenuItem>
+              <MenuItem value="female">Female</MenuItem>
+              <MenuItem value="other">Other</MenuItem>
+              <MenuItem value="unspecified">Not specified</MenuItem>
+            </TextField>
+            <TextField select size="small" label="Language" value={filters.language}
+              onChange={e => setFilter('language', e.target.value)} sx={{ minWidth: 140 }}>
+              <MenuItem value="">Any</MenuItem>
+              {LANGUAGES.map(l => (
+                <MenuItem key={l.code} value={l.code}>{languageLabel(l.code)}</MenuItem>
+              ))}
+            </TextField>
+            <TextField select size="small" label="Consent" value={filters.consent}
+              onChange={e => setFilter('consent', e.target.value)} sx={{ minWidth: 140 }}>
+              <MenuItem value="">Any</MenuItem>
+              <MenuItem value="opted_in">Opted in</MenuItem>
+              <MenuItem value="unconfirmed">Unconfirmed</MenuItem>
+              <MenuItem value="opted_out">Opted out</MenuItem>
+            </TextField>
+            <TextField size="small" label="Age from" type="number" value={filters.ageMin}
+              onChange={e => setFilter('ageMin', e.target.value)}
+              slotProps={{ htmlInput: { min: 0, max: 150 } }} sx={{ width: 100 }} />
+            <TextField size="small" label="Age to" type="number" value={filters.ageMax}
+              onChange={e => setFilter('ageMax', e.target.value)}
+              slotProps={{ htmlInput: { min: 0, max: 150 } }} sx={{ width: 100 }} />
+            {activeFilterCount > 0 && (
+              <Button size="small" onClick={() => { setFilters(NO_FILTERS); setPage(1); }}>
+                Clear filters ({activeFilterCount})
+              </Button>
+            )}
           </Stack>
 
           {!readOnly && (

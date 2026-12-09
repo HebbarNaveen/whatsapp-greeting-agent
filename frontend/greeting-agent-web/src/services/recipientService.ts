@@ -1,5 +1,7 @@
 import { projectApi as api } from './projectApi';
+import { NO_FILTERS } from '../models/recipients';
 import type {
+  RecipientFilters,
   ImportResult,
   RecipientInput,
   RecipientGroup,
@@ -10,14 +12,16 @@ export const recipientService = {
   list(
     page: number,
     pageSize: number,
-    q = '',
+    filters: RecipientFilters = NO_FILTERS,
     groupId: string | null = null
   ): Promise<RecipientsResponse> {
     const params = new URLSearchParams({
       page: String(page),
       pageSize: String(pageSize),
     });
-    if (q) params.set('q', q);
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params.set(key, value);
+    }
     if (groupId) params.set('groupId', groupId);
     return api.get<RecipientsResponse>(`/recipients?${params}`);
   },
@@ -58,11 +62,12 @@ export const recipientService = {
   },
 
   addAllToGroup(
-    groupId: string, q: string, sourceGroupId: string | null
+    groupId: string, filters: RecipientFilters, sourceGroupId: string | null
   ): Promise<{ added: number }> {
-    return api.post<{ added: number }, { all: true; q: string; sourceGroupId: string | null }>(
-      `/groups/${groupId}/members`, { all: true, q, sourceGroupId }
-    );
+    return api.post<
+      { added: number },
+      RecipientFilters & { all: true; sourceGroupId: string | null }
+    >(`/groups/${groupId}/members`, { ...filters, all: true, sourceGroupId });
   },
 
   deleteGroup(id: string): Promise<void> {

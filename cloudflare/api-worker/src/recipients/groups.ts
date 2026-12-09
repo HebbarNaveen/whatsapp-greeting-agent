@@ -1,5 +1,6 @@
 import type { ProjectUser } from '../projects/access';
 import { audit, json, noContent, readJson } from '../lib/http';
+import { buildRecipientWhere, type RecipientFilters } from './recipients';
 
 interface Env {
   whatsapp_greeting_agent_db: D1Database;
@@ -117,8 +118,8 @@ export async function handleAddMembers(
   request: Request, env: Env, owner: ProjectUser, groupId: string
 ): Promise<Response> {
   const body = await readJson<{
-    recipientIds?: unknown; all?: unknown; q?: unknown; sourceGroupId?: unknown;
-  }>(request);
+    recipientIds?: unknown; all?: unknown; sourceGroupId?: unknown;
+  } & Omit<RecipientFilters, 'groupId'>>(request);
 
   if (body?.all === true) {
     // Add every recipient matching the current search / group filter.
@@ -126,25 +127,9 @@ export async function handleAddMembers(
     if (!(await groupExists(db, owner.projectId, groupId))) {
       return json({ message: 'Group not found.' }, 404);
     }
-    const q = (typeof body.q === 'string' ? body.q : '').trim().toLowerCase().slice(0, 100);
-    const where = ['r.ProjectId = ?'];
-    const params: unknown[] = [owner.projectId];
-    if (q) {
-      where.push(
-        `(LOWER(r.Name) LIKE ? ESCAPE '\\' OR r.MobileE164 LIKE ? ESCAPE '\\'
-          OR LOWER(COALESCE(r.Place, '')) LIKE ? ESCAPE '\\')`
-      );
-      const like = `%${q.replace(/[\\%_]/g, m => '\\' + m)}%`;
-      params.push(like, like, like);
-    }
-    if (typeof body.sourceGroupId === 'string' && body.sourceGroupId) {
-      where.push(
-        `r.Id IN (SELECT m.RecipientId FROM RecipientGroupMembers m
-                  INNER JOIN RecipientGroups g ON g.Id = m.GroupId
-                  WHERE m.GroupId = ? AND g.ProjectId = ?)`
-      );
-      params.push(body.sourceGroupId, owner.projectId);
-    }
+    const { where, params } = buildRecipientWhere(owner.projectId, {
+      ...body, groupId: body.sourceGroupId,
+    });
     const res = await db
       .prepare(
         `INSERT OR IGNORE INTO RecipientGroupMembers (GroupId, RecipientId, AddedAtUtc)
